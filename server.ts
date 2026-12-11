@@ -1,6 +1,7 @@
 import "dotenv/config";
 import express, { type Request, type Response } from "express";
 import path from "path";
+import fs from "fs";
 import { fileURLToPath } from "url";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -20,6 +21,7 @@ interface ResolvedAlbumPayload {
   personnel: string;
   originalLabel: string;
   originalYear: string;
+  originalRegion: string;
   reissueLabel: string;
   reissueYear: string;
   reissueRegion: string;
@@ -175,6 +177,7 @@ async function lookupItunesAlbum(
     personnel: album.artistName ?? "",
     originalLabel: label,
     originalYear: year,
+    originalRegion: country ? country.toUpperCase() : "JP",
     reissueLabel: "",
     reissueYear: "",
     reissueRegion: "",
@@ -299,6 +302,7 @@ async function lookupDeezerAlbum(id: string): Promise<ResolvedAlbumPayload | nul
     personnel: personnel.join(" / "),
     originalLabel: album.label ?? "",
     originalYear: year,
+    originalRegion: "JP",
     reissueLabel: "",
     reissueYear: "",
     reissueRegion: "",
@@ -311,6 +315,52 @@ async function lookupDeezerAlbum(id: string): Promise<ResolvedAlbumPayload | nul
     ]
       .filter(Boolean)
       .join(" · "),
+    coverArtCredit: "",
+    coverUrl: cover,
+    allImages: cover ? [cover] : [],
+    tracklist: tracks,
+  };
+}
+
+async function lookupDeezerPlaylist(id: string): Promise<ResolvedAlbumPayload | null> {
+  const resp = await fetchWithTimeout(`https://api.deezer.com/playlist/${encodeURIComponent(id)}`);
+  if (!resp.ok) return null;
+  const playlist = (await resp.json()) as {
+    error?: unknown;
+    title?: string;
+    description?: string;
+    creation_date?: string;
+    picture_xl?: string;
+    picture_big?: string;
+    creator?: { name?: string };
+    tracks?: { data?: Array<{ title?: string; artist?: { name?: string } }> };
+  };
+  if (playlist.error || !playlist.title) return null;
+
+  const cover = playlist.picture_xl ?? playlist.picture_big ?? "";
+  const tracks = (playlist.tracks?.data ?? []).map((t, i) => {
+    const artistPart = t.artist?.name ? ` — ${t.artist.name}` : "";
+    return `${i + 1}. ${t.title ?? ""}${artistPart}`;
+  });
+  const year = playlist.creation_date ? playlist.creation_date.slice(0, 4) : "";
+
+  return {
+    source: "deezer",
+    title: playlist.title ?? "",
+    artist: playlist.creator?.name ?? "",
+    genre: "Playlist",
+    personnel: playlist.creator?.name ?? "",
+    originalLabel: "Deezer Playlist",
+    originalYear: year,
+    originalRegion: "JP",
+    reissueLabel: "",
+    reissueYear: "",
+    reissueRegion: "",
+    catalogNumber: "",
+    format: "Deezer 播放列表",
+    notes:
+      playlist.description?.trim() ||
+      (tracks.length > 0 ? `播放列表 · 共 ${tracks.length} 首曲目` : "Deezer 播放列表"),
     coverArtCredit: "",
     coverUrl: cover,
     allImages: cover ? [cover] : [],
@@ -362,6 +412,7 @@ async function lookupMusicBrainzRelease(mbid: string): Promise<ResolvedAlbumPayl
     personnel: artist,
     originalLabel: labelName,
     originalYear: firstYear || relYear,
+    originalRegion: rel.country || "JP",
     reissueLabel: isReissue ? labelName : "",
     reissueYear: isReissue ? relYear : "",
     reissueRegion: isReissue ? rel.country ?? "" : "",
@@ -472,6 +523,7 @@ async function lookupDiscogsRelease(id: string): Promise<ResolvedAlbumPayload | 
     personnel: uniquePersonnel.join(" / "),
     originalLabel,
     originalYear,
+    originalRegion: (!isReissue && rel.country) ? rel.country : "JP",
     reissueLabel: isReissue ? rel.labels?.[0]?.name ?? "" : "",
     reissueYear: isReissue ? currentYear : "",
     reissueRegion: isReissue ? rel.country ?? "" : "",
@@ -514,14 +566,21 @@ async function getSpotifyAccessToken(): Promise<string | null> {
 
 async function resolveSpotifyUrl(parsed: URL): Promise<ResolvedAlbumPayload | null> {
   const albumMatch = parsed.pathname.match(/\/album\/([A-Za-z0-9]+)/);
+  const playlistMatch = parsed.pathname.match(/\/playlist\/([A-Za-z0-9]+)/);
   const trackMatch = parsed.pathname.match(/\/track\/([A-Za-z0-9]+)/);
-  const entityType = albumMatch ? "album" : trackMatch ? "track" : null;
-  const entityId = albumMatch?.[1] || trackMatch?.[1] || "";
+  const entityType = albumMatch
+    ? "album"
+    : playlistMatch
+      ? "playlist"
+      : trackMatch
+        ? "track"
+        : null;
+  const entityId = albumMatch?.[1] || playlistMatch?.[1] || trackMatch?.[1] || "";
 
   // 1. Official API if configured
-  if (entityType === "album" && entityId) {
+  if (entityType && entityId) {
     const token = await getSpotifyAccessToken();
-    if (token) {
+    if (token && entityType === "album") {
       const sResp = await fetchWithTimeout(`https://api.spotify.com/v1/albums/${entityId}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -544,6 +603,7 @@ async function resolveSpotifyUrl(parsed: URL): Promise<ResolvedAlbumPayload | nu
           personnel: (album.artists ?? []).map((a) => a.name).join(" / "),
           originalLabel: album.label ?? "",
           originalYear: album.release_date ? album.release_date.slice(0, 4) : "",
+          originalRegion: "JP",
           reissueLabel: "",
           reissueYear: "",
           reissueRegion: "",
@@ -554,6 +614,54 @@ async function resolveSpotifyUrl(parsed: URL): Promise<ResolvedAlbumPayload | nu
           coverUrl: sorted[0]?.url ?? "",
           allImages: sorted.map((i) => i.url),
           tracklist: (album.tracks?.items ?? []).map((t) => `${t.track_number}. ${t.name}`),
+        };
+      }
+    } else if (token && entityType === "playlist") {
+      const pResp = await fetchWithTimeout(`https://api.spotify.com/v1/playlists/${entityId}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (pResp.ok) {
+        const pl = (await pResp.json()) as {
+          name: string;
+          description?: string;
+          owner?: { display_name?: string };
+          images?: Array<{ url: string; width?: number }>;
+          tracks?: {
+            items?: Array<{
+              track?: { name?: string; artists?: Array<{ name?: string }> };
+            }>;
+          };
+        };
+        const tracks = (pl.tracks?.items ?? [])
+          .map((item, idx) => {
+            const name = item.track?.name?.trim();
+            if (!name) return "";
+            const artists = (item.track?.artists ?? [])
+              .map((a) => a.name)
+              .filter(Boolean)
+              .join(", ");
+            return artists ? `${idx + 1}. ${name} — ${artists}` : `${idx + 1}. ${name}`;
+          })
+          .filter(Boolean);
+        return {
+          source: "spotify",
+          title: pl.name,
+          artist: pl.owner?.display_name ?? "Spotify",
+          genre: "Playlist",
+          personnel: pl.owner?.display_name ?? "Spotify",
+          originalLabel: "Spotify Playlist",
+          originalYear: "",
+          originalRegion: "JP",
+          reissueLabel: "",
+          reissueYear: "",
+          reissueRegion: "",
+          catalogNumber: "",
+          format: "Spotify 播放列表",
+          notes: pl.description?.trim() || `播放列表 · 共 ${tracks.length} 首曲目`,
+          coverArtCredit: "",
+          coverUrl: pl.images?.[0]?.url ?? "",
+          allImages: (pl.images ?? []).map((i) => i.url),
+          tracklist: tracks,
         };
       }
     }
@@ -589,7 +697,7 @@ async function resolveSpotifyUrl(parsed: URL): Promise<ResolvedAlbumPayload | nu
                       title?: string;
                       subtitle?: string;
                       artists?: Array<{ name?: string }>;
-                      trackList?: Array<{ title?: string }>;
+                      trackList?: Array<{ title?: string; subtitle?: string }>;
                       visualIdentity?: { image?: Array<{ url?: string; maxWidth?: number }> };
                     };
                   };
@@ -604,7 +712,12 @@ async function resolveSpotifyUrl(parsed: URL): Promise<ResolvedAlbumPayload | nu
               entity.subtitle ||
               (entity.artists ?? []).map((a) => a.name).filter(Boolean).join(" / ");
             tracks = (entity.trackList ?? [])
-              .map((t, i) => (t.title ? `${i + 1}. ${t.title}` : ""))
+              .map((t, i) => {
+                if (!t.title) return "";
+                const sub =
+                  entityType === "playlist" && t.subtitle ? ` — ${t.subtitle}` : "";
+                return `${i + 1}. ${t.title}${sub}`;
+              })
               .filter(Boolean);
             const imgs = [...(entity.visualIdentity?.image ?? [])].sort(
               (a, b) => (b.maxWidth ?? 0) - (a.maxWidth ?? 0)
@@ -639,7 +752,7 @@ async function resolveSpotifyUrl(parsed: URL): Promise<ResolvedAlbumPayload | nu
       }
       if (ogDesc) {
         description = ogDesc;
-        if (!artist) artist = ogDesc.split("·")[0]?.trim() || "";
+        if (!artist && entityType !== "playlist") artist = ogDesc.split("·")[0]?.trim() || "";
         const ym = ogDesc.match(/\b(19\d{2}|20\d{2})\b/);
         if (ym) year = ym[1];
       }
@@ -669,17 +782,19 @@ async function resolveSpotifyUrl(parsed: URL): Promise<ResolvedAlbumPayload | nu
 
   if (!title && !coverUrl) return null;
 
-  // Cross-enrich label/genre/1200px cover from iTunes if available
-  let label = "";
-  let genre = "";
-  const itunesMatch = await enrichFromItunesByTerm(artist, title);
-  if (itunesMatch) {
-    label = itunesMatch.label || "";
-    genre = itunesMatch.genre || "";
-    if (!year && itunesMatch.year) year = itunesMatch.year;
-    if (itunesMatch.coverUrl) coverUrl = itunesMatch.coverUrl;
-    if (tracks.length === 0 && itunesMatch.tracklist?.length) {
-      tracks = itunesMatch.tracklist;
+  // Cross-enrich label/genre/1200px cover from iTunes if available (albums/tracks only)
+  let label = entityType === "playlist" ? "Spotify Playlist" : "";
+  let genre = entityType === "playlist" ? "Playlist" : "";
+  if (entityType !== "playlist") {
+    const itunesMatch = await enrichFromItunesByTerm(artist, title);
+    if (itunesMatch) {
+      label = itunesMatch.label || "";
+      genre = itunesMatch.genre || "";
+      if (!year && itunesMatch.year) year = itunesMatch.year;
+      if (itunesMatch.coverUrl) coverUrl = itunesMatch.coverUrl;
+      if (tracks.length === 0 && itunesMatch.tracklist?.length) {
+        tracks = itunesMatch.tracklist;
+      }
     }
   }
 
@@ -691,11 +806,12 @@ async function resolveSpotifyUrl(parsed: URL): Promise<ResolvedAlbumPayload | nu
     personnel: artist,
     originalLabel: label,
     originalYear: year,
+    originalRegion: "JP",
     reissueLabel: "",
     reissueYear: "",
     reissueRegion: "",
     catalogNumber: "",
-    format: "Spotify",
+    format: entityType === "playlist" ? "Spotify 播放列表" : "Spotify",
     notes: description,
     coverArtCredit: "",
     coverUrl,
@@ -909,87 +1025,161 @@ async function startServer() {
 
       const host = parsed.hostname.toLowerCase();
 
-      // 1. Apple Music / iTunes
+      // 1. Apple Music / iTunes (albums & playlists)
       if (host.includes("music.apple.com") || host.includes("itunes.apple.com")) {
         const countryMatch = parsed.pathname.match(/^\/([a-z]{2})\//i);
         const country = countryMatch ? countryMatch[1].toLowerCase() : undefined;
-        // Prioritize album id in path over song ?i= parameter
-        const pathIdMatch = parsed.pathname.match(/\/(?:id)?(\d{6,})(?:\/|$)/);
-        const queryIdMatch = parsed.search.match(/[?&](?:i|id)=(\d{6,})/);
-        const albumId = pathIdMatch?.[1] || queryIdMatch?.[1];
+        const isPlaylist = /\/playlist\//i.test(parsed.pathname);
 
-        if (albumId) {
-          const itunesData = await lookupItunesAlbum(albumId, country);
-          if (itunesData) {
-            res.json(itunesData);
-            return;
+        if (!isPlaylist) {
+          // Prioritize album id in path over song ?i= parameter
+          const pathIdMatch = parsed.pathname.match(/\/(?:id)?(\d{6,})(?:\/|$)/);
+          const queryIdMatch = parsed.search.match(/[?&](?:i|id)=(\d{6,})/);
+          const albumId = pathIdMatch?.[1] || queryIdMatch?.[1];
+
+          if (albumId) {
+            const itunesData = await lookupItunesAlbum(albumId, country);
+            if (itunesData) {
+              res.json(itunesData);
+              return;
+            }
           }
         }
 
-        // OpenGraph fallback for Apple Music pages
+        // Apple Music HTML JSON-LD (MusicPlaylist / MusicAlbum) + OpenGraph fallback
         const amResp = await fetchWithTimeout(parsed.toString(), {
           headers: { "User-Agent": BROWSER_UA },
         });
         if (amResp.ok) {
           const html = await amResp.text();
+          let ldTitle = "";
+          let ldAuthor = "";
+          let ldDesc = "";
+          let ldYear = "";
+          let ldTracks: string[] = [];
+
+          const ldMatches = html.matchAll(
+            /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
+          );
+          for (const m of ldMatches) {
+            try {
+              const ld = JSON.parse(m[1]) as {
+                "@type"?: string;
+                name?: string;
+                description?: string;
+                datePublished?: string;
+                author?: { name?: string };
+                byArtist?: { name?: string };
+                track?: Array<{
+                  name?: string;
+                  byArtist?: { name?: string };
+                }>;
+              };
+              const t = ld["@type"] || "";
+              if (t.includes("MusicPlaylist") || t.includes("MusicAlbum")) {
+                if (ld.name) ldTitle = ld.name;
+                if (ld.author?.name) ldAuthor = ld.author.name;
+                if (ld.byArtist?.name) ldAuthor = ld.byArtist.name;
+                if (ld.description) ldDesc = ld.description;
+                if (ld.datePublished) {
+                  const ym = ld.datePublished.match(/\b(19\d{2}|20\d{2})\b/);
+                  if (ym) ldYear = ym[1];
+                }
+                if (Array.isArray(ld.track) && ld.track.length > 0) {
+                  ldTracks = ld.track
+                    .map((tr, idx) => {
+                      const n = tr.name?.trim();
+                      if (!n) return "";
+                      const by = tr.byArtist?.name?.trim();
+                      return by ? `${idx + 1}. ${n} — ${by}` : `${idx + 1}. ${n}`;
+                    })
+                    .filter(Boolean);
+                }
+              }
+            } catch {
+              // ignore invalid JSON-LD
+            }
+          }
+
           const ogTitle = extractMetaTag(html, "og:title");
           const ogDesc = extractMetaTag(html, "og:description");
-          const ogImage = extractMetaTag(html, "og:image").replace(
-            /\/\d+x\d+[a-z0-9-]*\.(jpg|png|webp)$/i,
-            "/1200x1200bb.jpg"
-          );
-          if (ogTitle || ogImage) {
+          const rawOgImage = extractMetaTag(html, "og:image");
+          const ogImage = rawOgImage.includes("bb.")
+            ? rawOgImage.replace(/\/\d+x\d+[a-z0-9-]*\.(jpg|png|webp)(\?.*)?$/i, "/1200x1200bb.jpg")
+            : rawOgImage;
+
+          if (ldTitle || ldTracks.length > 0 || ogTitle || ogImage) {
             const albumMatch = ogTitle.match(/《([^》]+)》/);
-            const artistMatch = ogTitle.match(/上(.+?)的专辑/) || ogTitle.match(/by\s+(.+?)\s+on\s+Apple Music/i);
+            const artistMatch =
+              ogTitle.match(/上(.+?)的专辑/) ||
+              ogTitle.match(/by\s+(.+?)\s+on\s+Apple Music/i);
             const yearMatch = ogDesc.match(/\b(19\d{2}|20\d{2})\b/);
             res.json({
               source: "apple_music",
-              title: albumMatch?.[1] || ogTitle.replace(/\s*-\s*Apple Music.*$/i, ""),
-              artist: artistMatch?.[1]?.trim() || "",
-              genre: "",
-              personnel: artistMatch?.[1]?.trim() || "",
-              originalLabel: "",
-              originalYear: yearMatch?.[1] || "",
+              title:
+                ldTitle ||
+                albumMatch?.[1] ||
+                ogTitle.replace(/\s*[-–]\s*Apple Music.*$/i, "").trim(),
+              artist: ldAuthor || artistMatch?.[1]?.trim() || "",
+              genre: isPlaylist ? "Playlist" : "",
+              personnel: ldAuthor || artistMatch?.[1]?.trim() || "",
+              originalLabel: isPlaylist ? "Apple Music Playlist" : "",
+              originalYear: ldYear || yearMatch?.[1] || "",
+              originalRegion: country ? country.toUpperCase() : "JP",
               reissueLabel: "",
               reissueYear: "",
               reissueRegion: "",
               catalogNumber: "",
-              format: "Apple Music",
-              notes: ogDesc,
+              format: isPlaylist ? "Apple Music 播放列表" : "Apple Music",
+              notes: ldDesc || ogDesc,
               coverArtCredit: "",
               coverUrl: ogImage,
               allImages: ogImage ? [ogImage] : [],
-              tracklist: [],
+              tracklist: ldTracks,
             });
             return;
           }
         }
-        res.status(404).json({ error: "未能从该 Apple Music 链接获取专辑信息，请确认链接为专辑页地址" });
+        res.status(404).json({
+          error: "未能从该 Apple Music 链接获取专辑或播放列表信息，请确认链接有效",
+        });
         return;
       }
 
-      // 2. Spotify
+      // 2. Spotify (albums, tracks & playlists)
       if (host.includes("open.spotify.com")) {
         const sp = await resolveSpotifyUrl(parsed);
         if (sp) {
           res.json(sp);
           return;
         }
-        res.status(404).json({ error: "未能解析该 Spotify 链接，请确认是有效的专辑或单曲公开链接" });
+        res.status(404).json({
+          error: "未能解析该 Spotify 链接，请确认是有效的专辑、播放列表或单曲公开链接",
+        });
         return;
       }
 
-      // 3. Deezer
+      // 3. Deezer (albums & playlists)
       if (host.includes("deezer.com")) {
-        const dzMatch = parsed.pathname.match(/\/album\/(\d+)/);
-        if (dzMatch) {
-          const dz = await lookupDeezerAlbum(dzMatch[1]);
+        const dzAlbumMatch = parsed.pathname.match(/\/album\/(\d+)/);
+        if (dzAlbumMatch) {
+          const dz = await lookupDeezerAlbum(dzAlbumMatch[1]);
           if (dz) {
             res.json(dz);
             return;
           }
         }
-        res.status(404).json({ error: "未能从该 Deezer 链接获取专辑信息，请确认包含 /album/编号" });
+        const dzPlaylistMatch = parsed.pathname.match(/\/playlist\/(\d+)/);
+        if (dzPlaylistMatch) {
+          const dzPl = await lookupDeezerPlaylist(dzPlaylistMatch[1]);
+          if (dzPl) {
+            res.json(dzPl);
+            return;
+          }
+        }
+        res.status(404).json({
+          error: "未能从该 Deezer 链接获取信息，请确认包含 /album/ 或 /playlist/ 编号",
+        });
         return;
       }
 
@@ -1088,6 +1278,7 @@ async function startServer() {
               personnel: enriched.artist || "",
               originalLabel: enriched.label || "",
               originalYear: enriched.year || "",
+              originalRegion: "JP",
               reissueLabel: "",
               reissueYear: "",
               reissueRegion: "",
@@ -1167,11 +1358,18 @@ async function startServer() {
         try {
           const ld = JSON.parse(m[1]) as Record<string, unknown>;
           const typeStr = String(ld["@type"] || "");
-          if (typeStr.includes("MusicAlbum") || typeStr.includes("MusicRecording")) {
+          if (
+            typeStr.includes("MusicAlbum") ||
+            typeStr.includes("MusicPlaylist") ||
+            typeStr.includes("MusicRecording") ||
+            typeStr.includes("ItemList")
+          ) {
             if (typeof ld.name === "string" && ld.name) ogTitle = ld.name;
             if (typeof ld.image === "string" && ld.image) ogImage = ld.image;
             const byArtist = ld.byArtist as { name?: string } | undefined;
+            const author = ld.author as { name?: string } | undefined;
             if (byArtist?.name) artist = byArtist.name;
+            else if (author?.name) artist = author.name;
             const pub = ld.publisher as { name?: string } | undefined;
             if (pub?.name) label = pub.name;
             if (typeof ld.datePublished === "string") {
@@ -1179,10 +1377,34 @@ async function startServer() {
               if (ym) year = ym[1];
             }
             const trackObj = ld.track as
+              | Array<{ name?: string; byArtist?: { name?: string } }>
               | { itemListElement?: Array<{ position?: number; item?: { name?: string }; name?: string }> }
               | undefined;
-            if (Array.isArray(trackObj?.itemListElement)) {
+            const itemList = ld.itemListElement as
+              | Array<{ position?: number; item?: { name?: string }; name?: string }>
+              | undefined;
+            if (Array.isArray(trackObj)) {
+              const parsedTracks = trackObj
+                .map((el, idx) => {
+                  const name = el.name || "";
+                  if (!name) return "";
+                  const by = el.byArtist?.name?.trim();
+                  return by ? `${idx + 1}. ${name} — ${by}` : `${idx + 1}. ${name}`;
+                })
+                .filter(Boolean);
+              if (parsedTracks.length > 0) tracklist = parsedTracks;
+            } else if (Array.isArray(trackObj?.itemListElement)) {
               const parsedTracks = trackObj.itemListElement
+                .map((el, idx) => {
+                  const name = el.item?.name || el.name || "";
+                  if (!name) return "";
+                  const pos = el.position ?? idx + 1;
+                  return `${pos}. ${name}`;
+                })
+                .filter(Boolean);
+              if (parsedTracks.length > 0) tracklist = parsedTracks;
+            } else if (Array.isArray(itemList)) {
+              const parsedTracks = itemList
                 .map((el, idx) => {
                   const name = el.item?.name || el.name || "";
                   if (!name) return "";
@@ -1224,6 +1446,7 @@ async function startServer() {
         personnel: artist,
         originalLabel: label,
         originalYear: year,
+        originalRegion: "JP",
         reissueLabel: "",
         reissueYear: "",
         reissueRegion: "",
@@ -1241,7 +1464,9 @@ async function startServer() {
     }
   });
 
-  if (process.env.NODE_ENV !== "production") {
+  const isProduction = process.env.NODE_ENV === "production" || fs.existsSync(path.resolve(__dirname, "dist"));
+
+  if (!isProduction) {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },

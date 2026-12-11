@@ -1,12 +1,100 @@
+import adventureArchive from "../data/adventurePreset.json";
+
 export type PaperStock = "crisp-white" | "warm-alabaster" | "vintage-cream";
 export type PrintSize = "95x210" | "100x215" | "a5";
+export type CdPrintSize = "cd-54x114" | "cd-50x110" | "cd-60x118";
+export type CdFoldMode = "trifold" | "bifold";
 export type CoverShadowStyle = "none" | "soft" | "deep";
+
+export type CardTextModuleId =
+  | "genre"
+  | "title"
+  | "personnel"
+  | "editionMeta"
+  | "tagline"
+  | "editionInfo"
+  | "awards"
+  | "tracks"
+  | "characteristics"
+  | "coverCredit"
+  | "backPurchase"
+  | "moreAlbums";
+
+export type CardFontPresetId =
+  | "default"
+  | "serif"
+  | "editorial"
+  | "system-sans"
+  | "mono";
+
+export const CARD_TEXT_MODULE_LABELS: Record<CardTextModuleId, string> = {
+  genre: "顶部流派",
+  title: "专辑标题",
+  personnel: "艺人 / 阵容",
+  editionMeta: "版次与编号",
+  tagline: "加粗导语",
+  editionInfo: "版本信息",
+  awards: "奖项 / 评价",
+  tracks: "曲目列表",
+  characteristics: "音乐特性",
+  coverCredit: "封面注释",
+  backPurchase: "背面购入记录",
+  moreAlbums: "更多专辑矩阵",
+};
+
+export const CARD_FONT_OPTIONS: Array<{
+  value: CardFontPresetId;
+  label: string;
+  description: string;
+  fontFamily: string;
+}> = [
+  {
+    value: "default",
+    label: "默认黑体 (Plus Jakarta / 思源黑体)",
+    description: "现代清晰唱片档案标准排版",
+    fontFamily: '"Plus Jakarta Sans", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif',
+  },
+  {
+    value: "serif",
+    label: "典藏宋体 (Fraunces / 思源宋体)",
+    description: "温润典雅的人文衬线书卷气质",
+    fontFamily: '"Fraunces", "Noto Serif SC", "Songti SC", "SimSun", Georgia, serif',
+  },
+  {
+    value: "editorial",
+    label: "杂志展示衬线 (Playfair / 宋体)",
+    description: "高对比古典唱片内页杂志风格",
+    fontFamily: '"Playfair Display", "Noto Serif SC", "Songti SC", Georgia, serif',
+  },
+  {
+    value: "system-sans",
+    label: "极简无衬线 (SF Pro / 苹方)",
+    description: "原生系统紧凑中性几何黑体",
+    fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif',
+  },
+  {
+    value: "mono",
+    label: "等宽档案体 (JetBrains Mono)",
+    description: "适合编目编号、日期与曲目对齐",
+    fontFamily: '"JetBrains Mono", "Noto Sans SC", ui-monospace, SFMono-Regular, monospace',
+  },
+];
+
+export function resolveModuleFontFamily(
+  card: Pick<VinylCardData, "moduleFonts">,
+  moduleId: CardTextModuleId
+): string {
+  const presetId = card.moduleFonts?.[moduleId] ?? "default";
+  const matched = CARD_FONT_OPTIONS.find((opt) => opt.value === presetId);
+  return matched?.fontFamily ?? CARD_FONT_OPTIONS[0].fontFamily;
+}
 
 export interface VinylCardData {
   id: string;
   genre: string;
   title: string;
   coverUrl: string;
+  customBarColor?: string;
   personnel: string;
   originalLabel: string;
   originalYear: string;
@@ -25,10 +113,21 @@ export interface VinylCardData {
   tracklist: string[];
   musicalCharacteristics: string[];
   coverArtCredit: string;
+  coverArtIllustration?: string;
+  coverArtPhotography?: string;
+  coverArtDesign?: string;
   coverArtNote: string;
+  moduleFonts?: Partial<Record<CardTextModuleId, CardFontPresetId>>;
   paperStock: PaperStock;
   printSize: PrintSize;
-  coverShadow: CoverShadowStyle;
+  cardFormat?: "lp" | "cd";
+  cdPrintSize?: CdPrintSize;
+  cdFoldMode?: CdFoldMode;
+  cdSpineThickness?: number;
+  showCdCover?: boolean;
+  cdModuleOrder?: CardTextModuleId[];
+  cdMoreAlbums?: string[];
+  coverShadow: number | CoverShadowStyle;
   showCropMarks: boolean;
   updatedAt: number;
 }
@@ -109,119 +208,244 @@ export const PRINT_SIZE_OPTIONS: Record<
   },
 };
 
-export const COVER_SHADOW_OPTIONS: Record<
-  CoverShadowStyle,
-  { label: string; cssBoxShadow: string }
+export const CD_PRINT_SIZE_OPTIONS: Record<
+  CdPrintSize,
+  {
+    label: string;
+    widthMm: number;
+    frontHeightMm: number;
+    backHeightMm: number;
+    widthPxPreview: number;
+    frontHeightPxPreview: number;
+    backHeightPxPreview: number;
+  }
 > = {
-  none: {
-    label: "无阴影",
-    cssBoxShadow: "none",
+  "cd-54x114": {
+    label: "54 × 114 mm（标准 CD 迷你卡 · 适配胶盒封面）",
+    widthMm: 54,
+    frontHeightMm: 114,
+    backHeightMm: 54,
+    widthPxPreview: 259,
+    frontHeightPxPreview: 547,
+    backHeightPxPreview: 259,
   },
-  soft: {
-    label: "柔和投影",
-    cssBoxShadow: "0 0 12px rgba(20, 18, 15, 0.22), 0 3px 8px rgba(20, 18, 15, 0.14)",
+  "cd-50x110": {
+    label: "50 × 110 mm（纤巧书签 CD 卡 · 窄幅精简）",
+    widthMm: 50,
+    frontHeightMm: 110,
+    backHeightMm: 50,
+    widthPxPreview: 240,
+    frontHeightPxPreview: 528,
+    backHeightPxPreview: 240,
   },
-  deep: {
-    label: "深邃浮雕",
-    cssBoxShadow: "0 0 20px rgba(20, 18, 15, 0.36), 0 6px 14px rgba(20, 18, 15, 0.24)",
+  "cd-60x118": {
+    label: "60 × 118 mm（加宽 CD 典藏卡 · 可容更多曲目）",
+    widthMm: 60,
+    frontHeightMm: 118,
+    backHeightMm: 60,
+    widthPxPreview: 288,
+    frontHeightPxPreview: 566,
+    backHeightPxPreview: 288,
   },
 };
 
-export const BLOWIN_PRESET: VinylCardData = {
-  id: "preset-blowin-blues-away",
-  genre: "Jazz / Bop",
-  title: "Blowin' the Blues Away",
-  coverUrl: "",
-  personnel:
-    "Horace Silver / Blue Mitchell / Junior Cook / Eugene Taylor / Louis Hayes",
-  originalLabel: "Blue Note",
-  originalYear: "1959",
-  originalRegion: "US",
-  reissueLabel: "Blue Note",
-  reissueYear: "2022",
-  reissueRegion: "EU",
-  catalogNumber: "ST-84017",
-  purchaseChannel: "Discogs",
-  purchaseDate: "2024-06-18",
-  purchasePrice: "¥285",
-  showPurchaseFlap: true,
-  tagline: "硬波普集大成之作，精密的作曲结构与不可遏制的放克律动。",
-  editionInfo:
-    "2022年 Blue Note 再版，属于其经典目录重刻系列。此版采用标准立体声母带重刻，保留了原版的曲目顺序与完整信息。",
-  awardsAndReviews: [
-    "AllMusic: 5星（“这是 Horace Silver 最经典的 Blue Note 唱片之一。”）",
-    "企鹅爵士唱片指南: 4星（最高评价）",
-    "《滚石》爵士唱片指南: 4星（最高评价）",
-  ],
-  tracklist: [
-    "1. Blowin' the Blues Away",
-    "2. The St. Vitus Dance",
-    "3. Break City",
-    "4. Peace",
-    "5. Sister Sadie",
-    "6. The Baghdad Blues",
-    "7. Melancholy Mood",
-  ],
-  musicalCharacteristics: [
-    "爵士钢琴家 Horace Silver 的经典专辑，硬波普风格的巅峰代表作之一。这张专辑标志着 Silver “经典五重奏”阵容的顶峰，成员间的默契达到了炉火纯青的地步。",
-    "专辑的核心是紧凑、充满欢乐感染力的硬波普，在保持 Funk 律动的同时，展现了出色的节奏把控，整张专辑在快慢曲风间流畅切换，能够让人充分感受到 1950 年代末爵士乐那种既精巧又充满原始生命力的状态。",
-  ],
-  coverArtCredit:
-    "封面绘画: Paula Donohue   封面设计: Reid Miles (Blue Note 传奇艺术总监)",
-  coverArtNote:
-    "以蓝色水墨速写描绘了一个坐在椅子上的背影，笔触粗犷而富有情感张力。这幅由 Donohue 创作的绘画，在 Reid Miles 的编排下，与专辑标题 “Blowin' the Blues Away” 形成了一种忧伤与释然并存的视觉隐喻，是 Blue Note 1950 年代末期封面艺术的典范之一。",
-  paperStock: "crisp-white",
-  printSize: "95x210",
-  coverShadow: "soft",
-  showCropMarks: false,
-  updatedAt: Date.now(),
-};
+export const CD_SPINE_PRESETS: Array<{
+  thicknessMm: number;
+  label: string;
+  desc: string;
+}> = [
+  { thicknessMm: 5, label: "5 mm", desc: "纤薄单碟盒" },
+  { thicknessMm: 7, label: "7 mm", desc: "纸质薄卡套" },
+  { thicknessMm: 10, label: "10 mm", desc: "标准透明胶盒" },
+  { thicknessMm: 12, label: "12 mm", desc: "厚装 DigiPak" },
+  { thicknessMm: 24, label: "24 mm", desc: "双碟厚盒" },
+];
 
-export const WYNTON_PRESET: VinylCardData = {
-  id: "preset-wynton-kelly",
-  genre: "Jazz / Hard Bop",
-  title: "Kelly Blue",
-  coverUrl: "/src/assets/images/sample_jazz_cover_1796807969093.jpg",
-  personnel:
-    "Wynton Kelly / Nat Adderley / Bobby Jaspar / Benny Golson / Paul Chambers / Jimmy Cobb",
-  originalLabel: "Riverside",
-  originalYear: "1959",
-  originalRegion: "US",
-  reissueLabel: "OJC / Craft",
-  reissueYear: "2023",
-  reissueRegion: "US",
-  catalogNumber: "RLP 12-298",
-  purchaseChannel: "线下独立唱片店",
-  purchaseDate: "2024-11-02",
-  purchasePrice: "¥310",
-  showPurchaseFlap: true,
-  tagline: "摇摆与布鲁斯的轻盈化身，钢琴触键里流淌着黄金年代的优雅。",
-  editionInfo:
-    "Original Jazz Classics 高规格全模拟重刻版，由 Kevin Gray 在 Cohearent Audio 从原始模拟母带直刻，180 克黑胶由 RTI 压制并还原 Tip-on 厚卡纸封套。",
-  awardsAndReviews: [
-    "AllMusic: 4.5星（“Wynton Kelly 最具代表性的个人领衔录音室专辑。”）",
-    "DownBeat: 五星历史经典复刻推荐",
-  ],
-  tracklist: [
-    "1. Kelly Blue",
-    "2. Softly, as in a Morning Sunrise",
-    "3. Green Dolphin Street",
-    "4. Willow Weep for Me",
-    "5. Keep It Moving",
-    "6. Old Folks",
-  ],
-  musicalCharacteristics: [
-    "作为 Miles Davis 经典六重奏中的灵魂钢琴手，Wynton Kelly 在这张 1959 年的专辑中同时驾驭六重奏与纯钢琴三重奏两种编制，展现出令人惊叹的即兴流畅度。",
-    "开篇同名长曲以从容的律动建立起宽松而精确的摇摆张力，Paul Chambers 与 Jimmy Cobb 构筑的节奏基底令每段独奏都举重若轻。",
-  ],
-  coverArtCredit: "封面设计: Paul Bacon   摄制监修: Riverside Studio",
-  coverArtNote:
-    "青灰与钴蓝交织的手绘水墨速写呈现钢琴家俯身键盘的剪影，呼应了专辑标题里的“Blue”与夜色沙龙般的亲密听感。",
-  paperStock: "warm-alabaster",
-  printSize: "95x210",
-  coverShadow: "soft",
-  showCropMarks: false,
-  updatedAt: Date.now(),
+export function resolveCdSpineThicknessMm(card: Pick<VinylCardData, "cardFormat" | "cdSpineThickness">): number {
+  if (card.cardFormat !== "cd") return 0;
+  const raw = Number(card.cdSpineThickness ?? 10);
+  if (!Number.isFinite(raw)) return 10;
+  return Math.max(4, Math.min(28, Math.round(raw * 2) / 2));
+}
+
+export function getEffectiveCardDimensions(card: VinylCardData): {
+  isCd: boolean;
+  isTrifold: boolean;
+  widthMm: number;
+  frontHeightMm: number;
+  backHeightMm: number;
+  spineHeightMm: number;
+  widthPxPreview: number;
+  frontHeightPxPreview: number;
+  backHeightPxPreview: number;
+  spineHeightPxPreview: number;
+} {
+  if (card.cardFormat === "cd") {
+    const cdSpec =
+      CD_PRINT_SIZE_OPTIONS[card.cdPrintSize ?? "cd-54x114"] ??
+      CD_PRINT_SIZE_OPTIONS["cd-54x114"];
+    const spineHeightMm = resolveCdSpineThicknessMm(card);
+    const isTrifold = spineHeightMm > 0;
+    const spineHeightPxPreview = Math.round(spineHeightMm * 4.8);
+    return {
+      isCd: true,
+      isTrifold,
+      widthMm: cdSpec.widthMm,
+      frontHeightMm: cdSpec.frontHeightMm,
+      backHeightMm: cdSpec.backHeightMm,
+      spineHeightMm,
+      widthPxPreview: cdSpec.widthPxPreview,
+      frontHeightPxPreview: cdSpec.frontHeightPxPreview,
+      backHeightPxPreview: cdSpec.backHeightPxPreview,
+      spineHeightPxPreview,
+    };
+  }
+
+  const lpSpec = PRINT_SIZE_OPTIONS[card.printSize] ?? PRINT_SIZE_OPTIONS["95x210"];
+  return {
+    isCd: false,
+    isTrifold: false,
+    widthMm: lpSpec.widthMm,
+    frontHeightMm: lpSpec.frontHeightMm,
+    backHeightMm: lpSpec.backHeightMm,
+    spineHeightMm: 0,
+    widthPxPreview: lpSpec.widthPxPreview,
+    frontHeightPxPreview: lpSpec.frontHeightPxPreview,
+    backHeightPxPreview: lpSpec.backHeightPxPreview,
+    spineHeightPxPreview: 0,
+  };
+}
+
+export function resolveCoverShadowStrength(val?: number | CoverShadowStyle): number {
+  if (typeof val === "number" && Number.isFinite(val)) {
+    return Math.max(0, Math.min(100, Math.round(val)));
+  }
+  if (val === "soft") return 45;
+  if (val === "deep") return 85;
+  return 0;
+}
+
+export function getCoverShadowSpec(val?: number | CoverShadowStyle): {
+  strength: number;
+  cssBoxShadow: string;
+  blur1: number;
+  alpha1: number;
+  offsetY2: number;
+  blur2: number;
+  alpha2: number;
+} {
+  const strength = resolveCoverShadowStrength(val);
+  if (strength <= 0) {
+    return {
+      strength: 0,
+      cssBoxShadow: "none",
+      blur1: 0,
+      alpha1: 0,
+      offsetY2: 0,
+      blur2: 0,
+      alpha2: 0,
+    };
+  }
+  const t = strength / 100;
+  const blur1 = Number((4 + t * 22).toFixed(2));
+  const alpha1 = Number((0.08 + t * 0.34).toFixed(3));
+  const offsetY2 = Number((1 + t * 7).toFixed(2));
+  const blur2 = Number((2 + t * 16).toFixed(2));
+  const alpha2 = Number((0.05 + t * 0.24).toFixed(3));
+  return {
+    strength,
+    cssBoxShadow: `0 0 ${blur1}px rgba(20, 18, 15, ${alpha1}), 0 ${offsetY2}px ${blur2}px rgba(20, 18, 15, ${alpha2})`,
+    blur1,
+    alpha1,
+    offsetY2,
+    blur2,
+    alpha2,
+  };
+}
+
+export function formatCoverArtCreditParts(fields: {
+  illustration?: string;
+  photography?: string;
+  design?: string;
+}): string {
+  const parts: string[] = [];
+  if (fields.illustration?.trim()) {
+    parts.push(`封面绘画: ${fields.illustration.trim()}`);
+  }
+  if (fields.photography?.trim()) {
+    parts.push(`封面摄影: ${fields.photography.trim()}`);
+  }
+  if (fields.design?.trim()) {
+    parts.push(`封面设计: ${fields.design.trim()}`);
+  }
+  return parts.join("   ");
+}
+
+export function parseLegacyCoverArtCredit(raw?: string): {
+  illustration: string;
+  photography: string;
+  design: string;
+  matched: boolean;
+} {
+  const text = (raw ?? "").trim().replace(/^\*/, "");
+  if (!text) {
+    return { illustration: "", photography: "", design: "", matched: false };
+  }
+  const illuMatch = text.match(/封面绘画[:：]\s*([\s\S]*?)(?=\s{2,}(?:封面摄影|封面设计|摄制监修)[:：]|$)/);
+  const photoMatch = text.match(/(?:封面摄影|摄制监修)[:：]\s*([\s\S]*?)(?=\s{2,}(?:封面绘画|封面设计)[:：]|$)/);
+  const designMatch = text.match(/封面设计[:：]\s*([\s\S]*?)(?=\s{2,}(?:封面绘画|封面摄影|摄制监修)[:：]|$)/);
+  const matched = Boolean(illuMatch || photoMatch || designMatch);
+  return {
+    illustration: illuMatch?.[1]?.trim() ?? "",
+    photography: photoMatch?.[1]?.trim() ?? "",
+    design: designMatch?.[1]?.trim() ?? "",
+    matched,
+  };
+}
+
+export function resolveCoverArtCreditDisplay(
+  card: Pick<
+    VinylCardData,
+    | "coverArtCredit"
+    | "coverArtIllustration"
+    | "coverArtPhotography"
+    | "coverArtDesign"
+  >
+): string {
+  const hasStructured =
+    card.coverArtIllustration !== undefined ||
+    card.coverArtPhotography !== undefined ||
+    card.coverArtDesign !== undefined;
+  if (hasStructured) {
+    const formatted = formatCoverArtCreditParts({
+      illustration: card.coverArtIllustration,
+      photography: card.coverArtPhotography,
+      design: card.coverArtDesign,
+    });
+    if (formatted) return formatted;
+    if (
+      (card.coverArtIllustration ?? "") === "" &&
+      (card.coverArtPhotography ?? "") === "" &&
+      (card.coverArtDesign ?? "") === ""
+    ) {
+      return "";
+    }
+  }
+  return (card.coverArtCredit ?? "").trim();
+}
+
+const rawAdventure = adventureArchive.card as VinylCardData;
+
+export const ADVENTURE_PRESET: VinylCardData = {
+  ...rawAdventure,
+  id: "preset-adventure",
+  paperStock: rawAdventure.paperStock as PaperStock,
+  printSize: rawAdventure.printSize as PrintSize,
+  cardFormat: "lp",
+  cdSpineThickness: 10,
+  moduleFonts: (rawAdventure.moduleFonts ?? {}) as Partial<
+    Record<CardTextModuleId, CardFontPresetId>
+  >,
 };
 
 export const BLANK_CARD: VinylCardData = {
@@ -229,10 +453,11 @@ export const BLANK_CARD: VinylCardData = {
   genre: "Genre / Style",
   title: "Album Title",
   coverUrl: "",
+  customBarColor: "",
   personnel: "Artist / Musician 1 / Musician 2",
   originalLabel: "Original Label",
   originalYear: "1970",
-  originalRegion: "US",
+  originalRegion: "JP",
   reissueLabel: "",
   reissueYear: "",
   reissueRegion: "",
@@ -248,11 +473,58 @@ export const BLANK_CARD: VinylCardData = {
   musicalCharacteristics: [
     "在此撰写专辑的创作背景、录音阵容及曲风特点。",
   ],
-  coverArtCredit: "封面设计: 设计师 / 摄影师",
+  coverArtIllustration: "",
+  coverArtPhotography: "摄影师",
+  coverArtDesign: "设计师",
+  coverArtCredit: "封面摄影: 摄影师   封面设计: 设计师",
   coverArtNote: "在此记录专辑封面视觉概念或背后的艺术故事。",
   paperStock: "crisp-white",
   printSize: "95x210",
-  coverShadow: "none",
+  cardFormat: "lp",
+  cdSpineThickness: 10,
+  coverShadow: 0,
+  showCropMarks: false,
+  updatedAt: Date.now(),
+};
+
+export const BLANK_CD_CARD: VinylCardData = {
+  id: "custom-cd-blank",
+  genre: "Genre / Style",
+  title: "CD Album Title",
+  coverUrl: "",
+  customBarColor: "",
+  personnel: "Artist / Performer",
+  originalLabel: "Label",
+  originalYear: "2001",
+  originalRegion: "JP",
+  reissueLabel: "",
+  reissueYear: "",
+  reissueRegion: "",
+  catalogNumber: "CD-001",
+  purchaseChannel: "",
+  purchaseDate: "",
+  purchasePrice: "",
+  showPurchaseFlap: true,
+  tagline: "",
+  editionInfo: "首版 CD ·  jewel case 装帧",
+  awardsAndReviews: [],
+  tracklist: ["1. Track One", "2. Track Two", "3. Track Three", "4. Track Four"],
+  musicalCharacteristics: [],
+  coverArtIllustration: "",
+  coverArtPhotography: "",
+  coverArtDesign: "",
+  coverArtCredit: "",
+  coverArtNote: "",
+  paperStock: "crisp-white",
+  printSize: "95x210",
+  cardFormat: "cd",
+  cdPrintSize: "cd-54x114",
+  cdFoldMode: "trifold",
+  cdSpineThickness: 10,
+  showCdCover: true,
+  cdModuleOrder: ["tagline", "editionInfo", "tracks", "awards", "moreAlbums"],
+  cdMoreAlbums: [],
+  coverShadow: 0,
   showCropMarks: false,
   updatedAt: Date.now(),
 };

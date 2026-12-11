@@ -56,8 +56,8 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
       {/* Local Upload Dropzone */}
       <div>
         <div className="mb-2 flex items-baseline justify-between">
-          <h3 className="text-sm font-semibold text-[#171513]">本地上传唱片封面</h3>
-          <span className="text-xs text-[#6B655B]">自动居中裁切为 1:1 方形封套</span>
+          <h3 className="text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">本地上传唱片封面</h3>
+          <span className="text-xs text-[#6E6E73] dark:text-[#98989D]">自动居中裁切为 1:1 方形封套</span>
         </div>
 
         <div
@@ -76,17 +76,19 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
               fileInputRef.current?.click();
             }
           }}
-          className={`flex cursor-pointer flex-col items-center justify-center rounded-md border border-dashed px-6 py-8 text-center transition-colors ${
+          className={`am-glass-card flex cursor-pointer flex-col items-center justify-center rounded-2xl border-dashed px-6 py-8 text-center transition-all ${
             isDragging
-              ? "border-[#9E2A2B] bg-[#F7EAEA]"
-              : "border-[#C7C0B3] bg-white hover:border-[#8D8577]"
+              ? "border-[#1D1D1F]/45 bg-black/[0.05] ring-4 ring-black/10 dark:border-white/45 dark:bg-white/10 dark:ring-white/15"
+              : "border-black/15 hover:border-black/35 hover:bg-white/65 dark:border-white/15 dark:hover:border-white/35 dark:hover:bg-white/10"
           }`}
         >
-          <Upload className="mb-2 h-6 w-6 text-[#6B655B]" />
-          <div className="text-sm font-medium text-[#171513]">
+          <div className="mb-2.5 flex h-10 w-10 items-center justify-center rounded-full bg-black/[0.06] text-[#1D1D1F] dark:bg-white/[0.12] dark:text-[#F5F5F7]">
+            <Upload className="h-5 w-5" />
+          </div>
+          <div className="text-sm font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
             拖拽封面图片到此，或点击选择文件
           </div>
-          <div className="mt-1 text-xs text-[#787166]">
+          <div className="mt-1 text-xs text-[#6E6E73] dark:text-[#98989D]">
             支持 JPG / PNG / WebP，保留原图清晰度用于无损导出
           </div>
           <input
@@ -103,26 +105,26 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
       </div>
 
       {/* Paste Direct Image URL */}
-      <div className="border-t border-[#DFD9CE] pt-5">
+      <div className="border-t border-black/[0.06] pt-5 dark:border-white/[0.08]">
         <div className="mb-2 flex items-baseline justify-between">
-          <h3 className="text-sm font-semibold text-[#171513]">指定网络图片直链</h3>
-          <span className="text-xs text-[#6B655B]">服务端代理跨域，确保无损导出</span>
+          <h3 className="text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">指定网络图片直链</h3>
+          <span className="text-xs text-[#6E6E73] dark:text-[#98989D]">服务端代理跨域，确保无损导出</span>
         </div>
         <form onSubmit={handleApplyUrl} className="flex gap-2">
           <div className="relative flex-1">
-            <Link2 className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#7A7368]" />
+            <Link2 className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#6E6E73] dark:text-[#98989D]" />
             <input
               type="url"
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
               placeholder="https://example.com/album-cover.jpg"
-              className="w-full rounded-md border border-[#D4CEC2] bg-white py-2 pr-3 pl-9 text-sm text-[#171513] placeholder:text-[#968F83] focus:border-[#9E2A2B] focus:outline-none"
+              className="am-glass-input w-full rounded-xl py-2 pr-3.5 pl-9 text-sm placeholder:text-[#86868B] dark:placeholder:text-[#636366]"
             />
           </div>
           <button
             type="submit"
             disabled={!urlInput.trim()}
-            className="shrink-0 rounded-md border border-[#CFC8BB] bg-white px-4 py-2 text-xs font-medium text-[#171513] transition-colors hover:bg-[#F1EDE5] disabled:opacity-50 whitespace-nowrap"
+            className="am-glass-btn-contrast shrink-0 rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-45 whitespace-nowrap"
           >
             应用图片
           </button>
@@ -130,26 +132,26 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
       </div>
 
       {error && (
-        <div className="rounded-md border border-[#D8A2A2] bg-[#FAF0F0] px-3 py-2 text-xs text-[#8A2222]">
+        <div className="rounded-xl border border-[#FF9F0A]/30 bg-[#FF9F0A]/10 px-3.5 py-2 text-xs text-[#995C00] dark:border-[#FFD60A]/25 dark:bg-[#FFD60A]/10 dark:text-[#FFD60A]">
           {error}
         </div>
       )}
 
       {/* Current Cover Preview & Clear */}
       {currentCoverUrl && (
-        <div className="border-t border-[#DFD9CE] pt-5">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="text-xs font-semibold text-[#171513]">当前封面预览</span>
+        <div className="border-t border-black/[0.06] pt-5 dark:border-white/[0.08]">
+          <div className="mb-2.5 flex items-center justify-between">
+            <span className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">当前封面预览</span>
             <button
               type="button"
               onClick={() => onSelectCover("")}
-              className="inline-flex items-center gap-1 text-xs text-[#7A7368] hover:text-[#9E2A2B]"
+              className="am-glass-btn inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-white"
             >
               <Trash2 className="h-3.5 w-3.5" />
               <span>清除当前封面</span>
             </button>
           </div>
-          <div className="h-32 w-32 overflow-hidden border border-[#D4CEC2] bg-[#E5E0D5]">
+          <div className="h-32 w-32 overflow-hidden rounded-xl border border-black/10 bg-[#F2F2F7] shadow-md dark:border-white/15 dark:bg-[#2C2C2E]">
             <img
               src={resolveDisplayCoverUrl(currentCoverUrl)}
               alt="Current cover preview"

@@ -1,233 +1,270 @@
 import React, { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
-  ArrowLeftRight,
-  Copy,
   Download,
   FileText,
-  GripHorizontal,
+  Layers,
   Loader2,
-  Printer,
-  Ruler,
+  RotateCcw,
+  Trash2,
   X,
 } from "lucide-react";
-import { PRINT_SIZE_OPTIONS, type VinylCardData } from "../types/card";
+import { type VinylCardData } from "../types/card";
 import { resolveDisplayCoverUrl, VinylCard } from "./VinylCard";
+import { AppleGlassSelect, type AppleGlassSelectOption } from "./AppleGlassSelect";
+import {
+  packCardsOnSheet,
+  type SheetCardSlotConfig,
+  type SheetItemInput,
+  type SheetOrientation,
+} from "../utils/sheetLayout";
+
+const EXPORT_WIDTH_OPTIONS: Array<AppleGlassSelectOption<number>> = [
+  {
+    value: 2480,
+    label: "2480px（300 DPI 印刷级无损）",
+  },
+  {
+    value: 3000,
+    label: "3000px（超清母版无压缩）",
+  },
+  {
+    value: 4200,
+    label: "4200px（500 DPI 极清母版）",
+  },
+];
 
 interface PrintSheetModalProps {
   open: boolean;
   onClose: () => void;
   card: VinylCardData;
+  otherFormatCard?: VinylCardData;
   savedCards: VinylCardData[];
-  isTwoUp: boolean;
-  onIsTwoUpChange: (enabled: boolean) => void;
-  slotIds: [string, string];
-  onAssignSlotCard: (slotIndex: 0 | 1, cardId: string) => void;
-  onSwapSlots: () => void;
-  onDuplicateCurrentToBoth: () => void;
-  includePurchaseInfo: boolean;
-  onIncludePurchaseInfoChange: (enabled: boolean) => void;
-  includeRulers: boolean;
-  onIncludeRulersChange: (val: boolean) => void;
+  sheetItems: SheetCardSlotConfig[];
+  onSheetItemsChange: (items: SheetCardSlotConfig[]) => void;
+  orientation: SheetOrientation;
+  onOrientationChange: (orientation: SheetOrientation) => void;
+  pngWithA4Border: boolean;
+  onPngWithA4BorderChange: (withBorder: boolean) => void;
+  onShowNotice: (type: "info" | "error" | "success", message: string) => void;
   exportWidth: number;
   onExportWidthChange: (width: number) => void;
   onExportPng: () => Promise<void>;
   onExportPdf: () => Promise<void>;
-  onTriggerPrint: () => void;
 }
 
-const A4_WIDTH_MM = 210;
-const A4_HEIGHT_MM = 297;
-const SHEET_PX_PER_MM = 2; // A4 210x297mm -> 420x594px canvas
-
-const ToggleSwitch: React.FC<{
-  checked: boolean;
-  onChange: (next: boolean) => void;
-  label: string;
-  description?: string;
-  icon?: React.ReactNode;
-}> = ({ checked, onChange, label, description, icon }) => (
-  <button
-    type="button"
-    role="switch"
-    aria-checked={checked}
-    onClick={() => onChange(!checked)}
-    className="flex w-full items-center justify-between gap-4 rounded-md border border-[#DFD9CE] bg-white px-4 py-3 text-left transition-colors hover:border-[#BDB6A9]"
-  >
-    <div className="min-w-0 flex-1">
-      <div className="flex items-center gap-1.5 text-sm font-medium text-[#171513]">
-        {icon}
-        <span>{label}</span>
-      </div>
-      {description && (
-        <div className="mt-0.5 text-xs text-[#6B655B] tabular-nums">
-          {description}
-        </div>
-      )}
-    </div>
-
-    <span
-      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200 ${
-        checked ? "bg-[#9E2A2B]" : "bg-[#D4CEC2]"
-      }`}
-    >
-      <span
-        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-xs transition-transform duration-200 ${
-          checked ? "translate-x-6" : "translate-x-1"
-        }`}
-      />
-    </span>
-  </button>
-);
-
-const SheetRulerTop: React.FC<{ totalMm: number }> = ({ totalMm }) => {
-  const ticks = useMemo(() => {
-    const arr: Array<{ mm: number; isCm: boolean; isHalf: boolean }> = [];
-    for (let m = 0; m <= Math.floor(totalMm); m += 2) {
-      arr.push({ mm: m, isCm: m % 10 === 0, isHalf: m % 5 === 0 });
-    }
-    return arr;
-  }, [totalMm]);
-
-  return (
-    <div
-      className="relative h-6 border-b border-[#BDB6A9] bg-[#F2EFE8] select-none"
-      style={{ width: `${totalMm * SHEET_PX_PER_MM}px` }}
-    >
-      {ticks.map((t) => (
-        <div
-          key={t.mm}
-          className="absolute bottom-0 w-px bg-[#7A7368]"
-          style={{
-            left: `${t.mm * SHEET_PX_PER_MM}px`,
-            height: t.isCm ? "11px" : t.isHalf ? "7px" : "4px",
-            opacity: t.isCm ? 0.9 : 0.45,
-          }}
-        >
-          {t.isCm && t.mm < totalMm - 4 && (
-            <span className="absolute -top-3.5 left-1 font-mono text-[9px] leading-none text-[#59534A] tabular-nums">
-              {t.mm / 10}
-            </span>
-          )}
-        </div>
-      ))}
-      <span className="absolute top-0.5 right-1.5 font-mono text-[8.5px] text-[#7A7368]">
-        cm
-      </span>
-    </div>
-  );
-};
-
-const SheetRulerLeft: React.FC<{ totalMm: number }> = ({ totalMm }) => {
-  const ticks = useMemo(() => {
-    const arr: Array<{ mm: number; isCm: boolean; isHalf: boolean }> = [];
-    for (let m = 0; m <= Math.floor(totalMm); m += 2) {
-      arr.push({ mm: m, isCm: m % 10 === 0, isHalf: m % 5 === 0 });
-    }
-    return arr;
-  }, [totalMm]);
-
-  return (
-    <div
-      className="relative w-6 shrink-0 border-r border-[#BDB6A9] bg-[#F2EFE8] select-none"
-      style={{ height: `${totalMm * SHEET_PX_PER_MM}px` }}
-    >
-      {ticks.map((t) => (
-        <div
-          key={t.mm}
-          className="absolute right-0 h-px bg-[#7A7368]"
-          style={{
-            top: `${t.mm * SHEET_PX_PER_MM}px`,
-            width: t.isCm ? "11px" : t.isHalf ? "7px" : "4px",
-            opacity: t.isCm ? 0.9 : 0.45,
-          }}
-        >
-          {t.isCm && t.mm > 0 && t.mm < totalMm - 4 && (
-            <span className="absolute top-0.5 left-0.5 font-mono text-[9px] leading-none text-[#59534A] tabular-nums">
-              {t.mm / 10}
-            </span>
-          )}
-        </div>
-      ))}
-    </div>
-  );
-};
+const SHEET_PX_PER_MM = 2; // 210x297mm -> 420x594px (or 594x420px in landscape)
 
 export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
   open,
   onClose,
   card,
+  otherFormatCard,
   savedCards,
-  isTwoUp,
-  onIsTwoUpChange,
-  slotIds,
-  onAssignSlotCard,
-  onSwapSlots,
-  onDuplicateCurrentToBoth,
-  includePurchaseInfo,
-  onIncludePurchaseInfoChange,
-  includeRulers,
-  onIncludeRulersChange,
+  sheetItems,
+  onSheetItemsChange,
+  orientation,
+  onOrientationChange,
+  pngWithA4Border,
+  onPngWithA4BorderChange,
+  onShowNotice,
   exportWidth,
   onExportWidthChange,
   onExportPng,
   onExportPdf,
-  onTriggerPrint,
 }) => {
   const [exportingPng, setExportingPng] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
-  const [activeAssignSlot, setActiveAssignSlot] = useState<0 | 1>(1);
-  const [draggingIndex, setDraggingIndex] = useState<0 | 1 | null>(null);
-  const [dragOverIndex, setDragOverIndex] = useState<0 | 1 | null>(null);
+  const [draggingPoolCardId, setDraggingPoolCardId] = useState<string | null>(null);
+  const [draggingSlotUid, setDraggingSlotUid] = useState<string | null>(null);
+  const [dragOverSheet, setDragOverSheet] = useState(false);
+  const [dragOverSlotUid, setDragOverSlotUid] = useState<string | null>(null);
+  const [isDraggingOutsidePaper, setIsDraggingOutsidePaper] = useState(false);
 
-  // Deduplicated pool: active edited card first + remaining archive cards
-  const cardPool = useMemo(() => {
+  // Deduplicated pool: active edited card first + other active format draft + archive cards
+  const { cardPool, cardPoolMap } = useMemo(() => {
+    const activeFmt = card.cardFormat ?? "lp";
     const map = new Map<string, VinylCardData>();
     map.set(card.id, card);
+    if (otherFormatCard && !map.has(otherFormatCard.id)) {
+      map.set(otherFormatCard.id, otherFormatCard);
+    }
+    const sameFmt: VinylCardData[] = [];
+    const otherFmt: VinylCardData[] = [];
     savedCards.forEach((c) => {
-      if (!map.has(c.id)) {
-        map.set(c.id, c);
+      if (map.has(c.id)) return;
+      if ((c.cardFormat ?? "lp") === activeFmt) {
+        sameFmt.push(c);
+      } else {
+        otherFmt.push(c);
       }
     });
-    return Array.from(map.values());
-  }, [card, savedCards]);
+    sameFmt.forEach((c) => map.set(c.id, c));
+    otherFmt.forEach((c) => map.set(c.id, c));
+    return {
+      cardPool: Array.from(map.values()),
+      cardPoolMap: map,
+    };
+  }, [card, otherFormatCard, savedCards]);
 
-  const sizeSpec =
-    PRINT_SIZE_OPTIONS[card.printSize] ?? PRINT_SIZE_OPTIONS["95x210"];
+  const resolveSheetItems = (configs: SheetCardSlotConfig[]): SheetItemInput[] =>
+    configs.map((slot) => ({
+      uid: slot.uid,
+      card: cardPoolMap.get(slot.cardId) ?? card,
+      includePurchaseInfo: slot.includePurchaseInfo,
+    }));
 
-  // Resolve active ordered cards (all unified to primary printSize, showCropMarks & global includePurchaseInfo)
-  const resolvedCards: VinylCardData[] = (isTwoUp ? slotIds : [slotIds[0]]).map(
-    (id) => {
-      const found = cardPool.find((c) => c.id === id) ?? card;
-      return {
-        ...found,
-        printSize: card.printSize,
-        showCropMarks: card.showCropMarks,
-        showPurchaseFlap: includePurchaseInfo,
-      };
-    }
+  const resolvedItems = useMemo(
+    () => resolveSheetItems(sheetItems),
+    [sheetItems, cardPoolMap, card]
   );
 
-  const widthCm = (sizeSpec.widthMm / 10).toFixed(1);
-  const frontCm = (sizeSpec.frontHeightMm / 10).toFixed(1);
-  const backCm = (sizeSpec.backHeightMm / 10).toFixed(1);
-  const cardTotalHeightMm = includePurchaseInfo
-    ? sizeSpec.backHeightMm + sizeSpec.frontHeightMm
-    : sizeSpec.frontHeightMm;
-  const cardTotalCm = (cardTotalHeightMm / 10).toFixed(1);
+  const packResult = useMemo(
+    () => packCardsOnSheet(resolvedItems, orientation),
+    [resolvedItems, orientation]
+  );
 
-  const gapMm = 14;
-  const count = resolvedCards.length;
-  const topMarginMm = Math.max(12, (A4_HEIGHT_MM - cardTotalHeightMm) / 2);
-  const leftMarginMm =
-    (A4_WIDTH_MM - (sizeSpec.widthMm * count + gapMm * (count - 1))) / 2;
-  const scaleFactor =
-    (sizeSpec.widthMm * SHEET_PX_PER_MM) / sizeSpec.widthPxPreview;
+  const sheetWidthCm = (packResult.sheetWidthMm / 10).toFixed(1);
+  const sheetHeightCm = (packResult.sheetHeightMm / 10).toFixed(1);
+  const marginXCm = (packResult.marginXMm / 10).toFixed(2);
+  const marginYCm = (packResult.marginYMm / 10).toFixed(2);
 
-  const verticalPadCm = ((A4_HEIGHT_MM - cardTotalHeightMm) / 20).toFixed(2);
-  const sidePadCm = (leftMarginMm / 10).toFixed(2);
+  const countByCardId = useMemo(() => {
+    const counts = new Map<string, number>();
+    sheetItems.forEach((s) => {
+      counts.set(s.cardId, (counts.get(s.cardId) ?? 0) + 1);
+    });
+    return counts;
+  }, [sheetItems]);
+
+  const tryAddCardToSheet = (sourceCard: VinylCardData) => {
+    const defaultIncludeBack = sourceCard.showPurchaseFlap ?? true;
+    const baseUid = `slot-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const nextSlot: SheetCardSlotConfig = {
+      uid: baseUid,
+      cardId: sourceCard.id,
+      includePurchaseInfo: defaultIncludeBack,
+    };
+    const nextConfigs = [...sheetItems, nextSlot];
+    const nextPack = packCardsOnSheet(resolveSheetItems(nextConfigs), orientation);
+    if (nextPack.fits) {
+      onSheetItemsChange(nextConfigs);
+      return;
+    }
+
+    // If full card (with back) overflows remaining space, try front-only (无背卡)
+    if (defaultIncludeBack) {
+      const frontOnlySlot: SheetCardSlotConfig = {
+        uid: baseUid,
+        cardId: sourceCard.id,
+        includePurchaseInfo: false,
+      };
+      const frontOnlyConfigs = [...sheetItems, frontOnlySlot];
+      const frontOnlyPack = packCardsOnSheet(
+        resolveSheetItems(frontOnlyConfigs),
+        orientation
+      );
+      if (frontOnlyPack.fits) {
+        onSheetItemsChange(frontOnlyConfigs);
+        onShowNotice(
+          "info",
+          "含背面购买信息时空间不足，已自动以「仅正面（无背卡）」放入空位"
+        );
+        return;
+      }
+    }
+
+    const otherOri: SheetOrientation =
+      orientation === "portrait" ? "landscape" : "portrait";
+    const fitsOtherWithBack = packCardsOnSheet(resolveSheetItems(nextConfigs), otherOri).fits;
+    const fitsOtherFrontOnly =
+      defaultIncludeBack &&
+      packCardsOnSheet(
+        resolveSheetItems([...sheetItems, { ...nextSlot, includePurchaseInfo: false }]),
+        otherOri
+      ).fits;
+
+    onShowNotice(
+      "error",
+      fitsOtherWithBack || fitsOtherFrontOnly
+        ? `当前${orientation === "portrait" ? "竖向" : "横向"}页面空间不足，无法放入该卡片；可切换为${otherOri === "landscape" ? "横向" : "竖向"}排版或关闭部分卡片背面信息`
+        : "当前 A4 页面空间不足，无法继续放入该卡片"
+    );
+  };
+
+  const handleToggleSlotPurchaseInfo = (uid: string) => {
+    const target = sheetItems.find((s) => s.uid === uid);
+    if (!target) return;
+    const nextInclude = !target.includePurchaseInfo;
+    const nextConfigs = sheetItems.map((s) =>
+      s.uid === uid ? { ...s, includePurchaseInfo: nextInclude } : s
+    );
+    const nextPack = packCardsOnSheet(resolveSheetItems(nextConfigs), orientation);
+    if (!nextPack.fits) {
+      const otherOri: SheetOrientation =
+        orientation === "portrait" ? "landscape" : "portrait";
+      const fitsOther = packCardsOnSheet(resolveSheetItems(nextConfigs), otherOri).fits;
+      onShowNotice(
+        "error",
+        fitsOther
+          ? `开启该卡片背面信息后超出当前${orientation === "portrait" ? "竖向" : "横向"}页面空间；可先切换${otherOri === "landscape" ? "横向" : "竖向"}排版或移除部分卡片`
+          : "页面剩余空间不足，开启该卡片背面信息后将超出 A4 纸张范围"
+      );
+      return;
+    }
+    onSheetItemsChange(nextConfigs);
+  };
+
+  const handleRemoveSlot = (uid: string) => {
+    onSheetItemsChange(sheetItems.filter((s) => s.uid !== uid));
+  };
+
+  const handleResetToCurrentCard = () => {
+    const resetSlot: SheetCardSlotConfig = {
+      uid: `slot-${Date.now()}-reset`,
+      cardId: card.id,
+      includePurchaseInfo: card.showPurchaseFlap ?? true,
+    };
+    const nextPack = packCardsOnSheet(resolveSheetItems([resetSlot]), orientation);
+    if (!nextPack.fits) {
+      onOrientationChange("portrait");
+    }
+    onSheetItemsChange([resetSlot]);
+  };
+
+  const handleSwitchOrientation = (nextOri: SheetOrientation) => {
+    if (nextOri === orientation) return;
+    const nextPack = packCardsOnSheet(resolvedItems, nextOri);
+    if (!nextPack.fits) {
+      onShowNotice(
+        "error",
+        `当前已放卡片尺寸在${nextOri === "landscape" ? "横向" : "竖向"}排版下超出 A4 纸张范围，请先减少卡片或关闭部分背面信息`
+      );
+      return;
+    }
+    onOrientationChange(nextOri);
+  };
+
+  const handleReorderSlots = (fromUid: string, toUid: string) => {
+    if (fromUid === toUid) return;
+    const fromIdx = sheetItems.findIndex((s) => s.uid === fromUid);
+    const toIdx = sheetItems.findIndex((s) => s.uid === toUid);
+    if (fromIdx < 0 || toIdx < 0) return;
+
+    const nextConfigs = [...sheetItems];
+    const [moved] = nextConfigs.splice(fromIdx, 1);
+    nextConfigs.splice(toIdx, 0, moved);
+
+    const nextPack = packCardsOnSheet(resolveSheetItems(nextConfigs), orientation);
+    if (!nextPack.fits) {
+      onShowNotice("error", "调整顺序后页面空间排布不下，已保持原排版不变");
+      return;
+    }
+    onSheetItemsChange(nextConfigs);
+  };
 
   const handlePngClick = async () => {
+    if (packResult.placements.length === 0) return;
     setExportingPng(true);
     try {
       await onExportPng();
@@ -237,21 +274,13 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
   };
 
   const handlePdfClick = async () => {
+    if (packResult.placements.length === 0) return;
     setExportingPdf(true);
     try {
       await onExportPdf();
     } finally {
       setExportingPdf(false);
     }
-  };
-
-  const handlePickCardFromPool = (pickedId: string) => {
-    if (!isTwoUp) {
-      onAssignSlotCard(0, pickedId);
-      return;
-    }
-    onAssignSlotCard(activeAssignSlot, pickedId);
-    setActiveAssignSlot((prev) => (prev === 0 ? 1 : 0));
   };
 
   return (
@@ -262,392 +291,553 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+          transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
           onClick={(e) => {
             if (e.target === e.currentTarget) onClose();
           }}
-          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+          onDragOver={(e) => {
+            const hasSlot =
+              Boolean(draggingSlotUid) ||
+              e.dataTransfer.types.includes("application/x-vinylcard-slot-uid");
+            if (!hasSlot) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            if (!isDraggingOutsidePaper) setIsDraggingOutsidePaper(true);
+          }}
+          onDrop={(e) => {
+            const slotUid =
+              draggingSlotUid ||
+              e.dataTransfer.getData("application/x-vinylcard-slot-uid");
+            if (!slotUid) return;
+            e.preventDefault();
+            handleRemoveSlot(slotUid);
+            setDraggingSlotUid(null);
+            setDragOverSlotUid(null);
+            setIsDraggingOutsidePaper(false);
+          }}
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-[12px] dark:bg-black/55"
         >
           <motion.div
             key="print-sheet-dialog"
-            initial={{ opacity: 0, scale: 0.96, y: 14 }}
+            initial={{ opacity: 0, scale: 0.98, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 10 }}
-            transition={{ duration: 0.26, ease: [0.16, 1, 0.3, 1] }}
-            className="flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-[#D4CEC2] bg-[#F7F4EE] shadow-2xl"
+            exit={{ opacity: 0, scale: 0.98, y: 6 }}
+            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+            className="am-glass-modal flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-[26px]"
           >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-[#DFD9CE] px-6 py-4">
-          <div>
-            <h2 className="text-base font-semibold text-[#171513]">
-              A4 排版、标尺与无损导出工作台
-            </h2>
-            <p className="mt-0.5 text-xs text-[#6B655B] tabular-nums">
-              标准 A4 纸张（21.0 × 29.7 cm）· 统一尺寸：
-              {includePurchaseInfo
-                ? `正背一体 ${widthCm} × ${cardTotalCm} cm（正面 ${frontCm} + 背面 ${backCm} cm）`
-                : `仅主体 ${widthCm} × ${frontCm} cm`}
-              · 上下各留白 {verticalPadCm} cm / 左右各留白 {sidePadCm} cm
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="关闭排版导出弹窗"
-            className="rounded-md p-1.5 text-[#6B655B] hover:bg-[#EAE5DB] hover:text-[#171513]"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
+            {/* Header */}
+            <div className="flex items-center justify-between border-b border-black/[0.07] bg-white/40 px-6 py-4 backdrop-blur-[12px] dark:border-white/[0.08] dark:bg-white/[0.03]">
+              <div>
+                <h2
+                  style={{ fontFamily: "var(--font-display)" }}
+                  className="text-base font-bold tracking-tight text-[#1D1D1F] dark:text-[#F5F5F7]"
+                >
+                  A4 自动排版与无损导出工作台
+                </h2>
+                <p className="mt-0.5 text-xs text-[#6E6E73] tabular-nums dark:text-[#98989D]">
+                  {orientation === "landscape" ? "横向" : "竖向"} A4 纸张（{sheetWidthCm} ×{" "}
+                  {sheetHeightCm} cm）· 已放入 {packResult.placements.length} 张卡片
+                  {packResult.placements.length > 0 && (
+                    <>
+                      {" "}
+                      · 上下留白 {marginYCm} cm / 左右留白 {marginXCm} cm
+                    </>
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="关闭排版导出弹窗"
+                className="am-glass-btn rounded-full p-2 text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
 
-        {/* Scrollable Content */}
-        <div className="studio-scroll flex-1 space-y-4 overflow-y-auto p-6">
-          {/* Switch Controls Grid (Global Purchase Info, Two-Up Mode, Rulers) */}
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            <ToggleSwitch
-              checked={includePurchaseInfo}
-              onChange={onIncludePurchaseInfoChange}
-              label="包含背面购买信息"
-              description={`作用于所有卡片 · ${
-                includePurchaseInfo
-                  ? `${widthCm} × ${cardTotalCm} cm 对折`
-                  : `仅主体 ${widthCm} × ${frontCm} cm`
-              }`}
-            />
+            {/* Scrollable Content */}
+            <div className="studio-scroll flex-1 space-y-4 overflow-y-auto p-6">
+              <div className="am-glass-card space-y-3.5 rounded-2xl p-4">
+                {/* Row 1: Orientation & Quick Actions */}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-black/[0.06] pb-3 dark:border-white/[0.08]">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <span className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                      排版方向
+                    </span>
+                    <div className="inline-flex items-center gap-1 rounded-full bg-black/[0.05] p-1 dark:bg-white/[0.08]">
+                      {(
+                        [
+                          { id: "portrait", label: "竖向排版 (21×29.7cm)" },
+                          { id: "landscape", label: "横向排版 (29.7×21cm)" },
+                        ] as const
+                      ).map((opt) => {
+                        const active = orientation === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => handleSwitchOrientation(opt.id)}
+                            className={`rounded-full px-3 py-1 text-[11.5px] transition-colors whitespace-nowrap ${
+                              active
+                                ? "am-glass-btn-contrast font-semibold"
+                                : "font-medium text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-[#F5F5F7]"
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
 
-            <ToggleSwitch
-              checked={isTwoUp}
-              onChange={onIsTwoUpChange}
-              label="A4 双卡并排拼版"
-              description={
-                isTwoUp
-                  ? "已开启：A4 并排两张（间距 1.4 cm）"
-                  : "已关闭：A4 单卡居中排版"
-              }
-            />
-
-            <ToggleSwitch
-              checked={includeRulers}
-              onChange={onIncludeRulersChange}
-              icon={<Ruler className="h-3.5 w-3.5 text-[#666056]" />}
-              label="标尺与厘米尺寸"
-              description="显示物理刻度与 cm 标注，导出同步"
-            />
-          </div>
-
-          {/* Free Card Selection Strip (No <select>, free click selection into slots) */}
-          <div className="rounded-md border border-[#DFD9CE] bg-white p-3.5">
-            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold text-[#171513]">
-                  {isTwoUp ? "自由选择排版卡片" : "选择当前排版卡片"}
-                </span>
-
-                {isTwoUp && (
                   <div className="flex items-center gap-1.5">
-                    {([0, 1] as const).map((slotIdx) => {
-                      const slotCard = resolvedCards[slotIdx];
-                      const isActiveTarget = activeAssignSlot === slotIdx;
+                    <button
+                      type="button"
+                      onClick={handleResetToCurrentCard}
+                      className="am-glass-btn inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium"
+                    >
+                      <RotateCcw className="h-3 w-3 text-[#6E6E73] dark:text-[#98989D]" />
+                      <span>仅排当前卡</span>
+                    </button>
+                    {sheetItems.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onSheetItemsChange([])}
+                        className="am-glass-btn inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-white"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        <span>清空纸面</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Row 2: Active Placed Cards (Per-card Back Toggle + Remove) */}
+                <div>
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                      已放入排版（{sheetItems.length} 张 · 可单独开关背面购买信息）
+                    </span>
+                  </div>
+
+                  {sheetItems.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-black/[0.12] px-3 py-2.5 text-center text-[11.5px] text-[#6E6E73] dark:border-white/[0.14] dark:text-[#98989D]">
+                      纸面暂无卡片，请点击或拖拽下方卡片库中的卡片放入 A4 纸面
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {packResult.placements.map((placed, idx) => {
+                        const thumbUrl = resolveDisplayCoverUrl(placed.card.coverUrl);
+                        const wCm = (placed.rawWidthMm / 10).toFixed(1);
+                        const hCm = (placed.rawHeightMm / 10).toFixed(1);
+                        return (
+                          <div
+                            key={placed.uid}
+                            className="flex items-center gap-2 rounded-xl border border-black/[0.08] bg-white/55 px-2.5 py-1.5 dark:border-white/[0.1] dark:bg-white/[0.06]"
+                          >
+                            <span className="font-mono text-[10.5px] font-bold text-[#6E6E73] tabular-nums dark:text-[#98989D]">
+                              #{idx + 1}
+                            </span>
+                            <div className="h-7 w-7 shrink-0 overflow-hidden rounded-[5px] border border-black/[0.08] bg-[#E8E8ED] dark:border-white/[0.12] dark:bg-[#2C2C2E]">
+                              {thumbUrl ? (
+                                <img
+                                  src={thumbUrl}
+                                  alt={placed.card.title}
+                                  draggable={false}
+                                  className="h-full w-full object-cover select-none"
+                                />
+                              ) : null}
+                            </div>
+                            <div className="min-w-0 max-w-[116px]">
+                              <div className="truncate text-[11.5px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                {placed.card.title || "未命名专辑"}
+                              </div>
+                              <div className="flex items-center gap-1 text-[10px] text-[#6E6E73] tabular-nums dark:text-[#98989D]">
+                                <span className="font-semibold uppercase">
+                                  {placed.isCd ? "CD" : "LP"}
+                                </span>
+                                <span>
+                                  {wCm}×{hCm}cm
+                                </span>
+                                {placed.rotated && (
+                                  <span className="rounded bg-black/[0.06] px-1 text-[9px] dark:bg-white/[0.12]">
+                                    横置
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => handleToggleSlotPurchaseInfo(placed.uid)}
+                              title="单独切换该卡片是否包含背面购买信息"
+                              className={`ml-0.5 rounded-full px-2.5 py-1 text-[10.5px] transition-colors whitespace-nowrap ${
+                                placed.includePurchaseInfo
+                                  ? "am-glass-btn-contrast font-semibold"
+                                  : "am-glass-btn font-medium text-[#6E6E73] dark:text-[#98989D]"
+                              }`}
+                            >
+                              {placed.includePurchaseInfo ? "含背面" : "仅正面"}
+                            </button>
+
+                            <button
+                              type="button"
+                              aria-label={`移除第 ${idx + 1} 张卡片`}
+                              onClick={() => handleRemoveSlot(placed.uid)}
+                              className="rounded-full p-1 text-[#86868B] transition-colors hover:bg-black/[0.06] hover:text-[#1D1D1F] dark:hover:bg-white/[0.12] dark:hover:text-white"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Row 3: Card Pool (Click or Drag onto A4 sheet) */}
+                <div className="border-t border-black/[0.06] pt-3 dark:border-white/[0.08]">
+                  <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                      可选卡片库（点击或拖拽卡片至下方 A4 纸面即可放入）
+                    </span>
+                    <span className="text-[11px] text-[#6E6E73] dark:text-[#98989D]">
+                      支持多张不同尺寸混排 · 将纸上卡片拖出纸外可移除
+                    </span>
+                  </div>
+
+                  <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+                    {cardPool.map((item) => {
+                      const placedCount = countByCardId.get(item.id) ?? 0;
+                      const thumbUrl = resolveDisplayCoverUrl(item.coverUrl);
                       return (
                         <button
-                          key={slotIdx}
+                          key={item.id}
                           type="button"
-                          onClick={() => setActiveAssignSlot(slotIdx)}
-                          className={`inline-flex items-center gap-1.5 rounded border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                            isActiveTarget
-                              ? "border-[#9E2A2B] bg-[#FAF0F0] text-[#9E2A2B]"
-                              : "border-[#D4CEC2] bg-[#FAF8F3] text-[#4F4A41] hover:border-[#A8A093]"
+                          draggable
+                          onDragStart={(e) => {
+                            setDraggingPoolCardId(item.id);
+                            e.dataTransfer.effectAllowed = "copy";
+                            e.dataTransfer.setData("application/x-vinylcard-pool-id", item.id);
+                          }}
+                          onDragEnd={() => {
+                            setDraggingPoolCardId(null);
+                            setDragOverSheet(false);
+                          }}
+                          onClick={() => tryAddCardToSheet(item)}
+                          className={`flex shrink-0 cursor-grab items-center gap-2.5 rounded-[10px] border px-2.5 py-2 text-left transition-all active:cursor-grabbing ${
+                            placedCount > 0
+                              ? "border-[#1D1D1F]/40 bg-black/[0.05] dark:border-white/45 dark:bg-white/[0.12]"
+                              : "border-black/[0.07] bg-white/55 hover:bg-white/80 dark:border-white/[0.09] dark:bg-white/[0.05] dark:hover:bg-white/[0.1]"
                           }`}
                         >
-                          <span>卡位 {slotIdx + 1}：</span>
-                          <span className="max-w-[110px] truncate">
-                            {slotCard?.title || "未命名"}
-                          </span>
+                          <div className="h-9 w-9 shrink-0 overflow-hidden rounded-[6px] border border-black/[0.08] bg-[#E8E8ED] dark:border-white/[0.12] dark:bg-[#2C2C2E]">
+                            {thumbUrl ? (
+                              <img
+                                src={thumbUrl}
+                                alt={item.title}
+                                draggable={false}
+                                className="h-full w-full object-cover select-none"
+                              />
+                            ) : null}
+                          </div>
+                          <div className="min-w-0 max-w-[150px]">
+                            <div className="truncate text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                              {item.title || "未命名专辑"}
+                            </div>
+                            <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-[#6E6E73] tabular-nums dark:text-[#98989D]">
+                              <span className="rounded-[4px] bg-black/[0.06] px-1 py-0.2 text-[8.5px] font-bold uppercase dark:bg-white/[0.12]">
+                                {item.cardFormat === "cd" ? "CD" : "LP"}
+                              </span>
+                              <span>{item.originalYear || "年份未知"}</span>
+                              {item.id === card.id && (
+                                <span className="rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[9px] text-[#1D1D1F] dark:bg-white/[0.12] dark:text-[#F5F5F7]">
+                                  当前
+                                </span>
+                              )}
+                              {placedCount > 0 && (
+                                <span className="rounded-full bg-[#1D1D1F] px-1.5 py-0.5 text-[9px] font-medium text-white tabular-nums dark:bg-white dark:text-[#1D1D1F]">
+                                  ×{placedCount}
+                                </span>
+                              )}
+                            </div>
+                          </div>
                         </button>
                       );
                     })}
                   </div>
-                )}
+                </div>
               </div>
 
-              {isTwoUp && (
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={onSwapSlots}
-                    className="inline-flex items-center gap-1 rounded border border-[#CFC8BB] bg-[#FAF8F3] px-2.5 py-1 text-[11px] font-medium text-[#171513] transition-colors hover:bg-[#EFECE5]"
-                  >
-                    <ArrowLeftRight className="h-3 w-3" />
-                    <span>互换左右</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onDuplicateCurrentToBoth}
-                    className="inline-flex items-center gap-1 rounded border border-[#CFC8BB] bg-[#FAF8F3] px-2.5 py-1 text-[11px] font-medium text-[#171513] transition-colors hover:bg-[#EFECE5]"
-                  >
-                    <Copy className="h-3 w-3" />
-                    <span>双份当前卡</span>
-                  </button>
-                </div>
-              )}
-            </div>
-
-            <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
-              {cardPool.map((item) => {
-                const isSlot1 = slotIds[0] === item.id;
-                const isSlot2 = isTwoUp && slotIds[1] === item.id;
-                const isSelected = isSlot1 || isSlot2;
-                const thumbUrl = resolveDisplayCoverUrl(item.coverUrl);
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handlePickCardFromPool(item.id)}
-                    className={`flex shrink-0 items-center gap-2.5 rounded-md border px-2.5 py-2 text-left transition-colors ${
-                      isSelected
-                        ? "border-[#9E2A2B] bg-[#FAF6F5]"
-                        : "border-[#DFD9CE] bg-[#FAF8F3] hover:border-[#ADA598] hover:bg-white"
-                    }`}
-                  >
-                    <div className="h-9 w-9 shrink-0 overflow-hidden rounded-xs border border-[#D4CEC2] bg-[#EAE5DC]">
-                      {thumbUrl ? (
-                        <img
-                          src={thumbUrl}
-                          alt={item.title}
-                          className="h-full w-full object-cover"
-                        />
-                      ) : null}
+              {/* Live A4 Sheet Preview with Drop-to-Add, Drag-to-Reorder & Drag-Out-to-Remove */}
+              <div className="no-scrollbar relative flex justify-center overflow-auto rounded-2xl border border-black/[0.07] bg-[#E5E5EA]/65 p-6 backdrop-blur-[12px] dark:border-white/[0.08] dark:bg-black/30">
+                {draggingSlotUid && isDraggingOutsidePaper && (
+                  <div className="pointer-events-none sticky top-2 z-20 mb-2 h-0 flex justify-center">
+                    <div className="am-glass-dropdown rounded-full px-3.5 py-1 text-[11px] font-semibold text-[#D70015] dark:text-[#FF453A]">
+                      松手即可将该卡片移出排版
                     </div>
-                    <div className="min-w-0 max-w-[150px]">
-                      <div className="truncate text-xs font-medium text-[#171513]">
-                        {item.title || "未命名专辑"}
-                      </div>
-                      <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-[#6B655B] tabular-nums">
-                        <span>{item.originalYear || "年份未知"}</span>
-                        {item.id === card.id && (
-                          <span className="rounded-xs bg-[#EAE5DC] px-1 py-0.5 text-[9px] text-[#3D3932]">
-                            当前编辑
-                          </span>
-                        )}
-                        {isSlot1 && (
-                          <span className="rounded-xs bg-[#9E2A2B] px-1 py-0.5 text-[9px] text-white">
-                            位1
-                          </span>
-                        )}
-                        {isSlot2 && (
-                          <span className="rounded-xs bg-[#171513] px-1 py-0.5 text-[9px] text-white">
-                            位2
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            {isTwoUp && (
-              <p className="mt-2 text-[11px] text-[#6B655B]">
-                提示：先点击上方「卡位 1」或「卡位 2」再点选卡片即可自由替换；也可以直接在下方 A4 预览纸面上左右拖动卡片调整顺序。
-              </p>
-            )}
-          </div>
-
-          {/* Live A4 Sheet Preview with Top/Left cm Rulers & Drag-to-Reorder */}
-          <div className="no-scrollbar flex justify-center overflow-auto rounded-md border border-[#D4CEC2] bg-[#DDD7CB] p-6">
-            <div className="inline-flex flex-col shadow-lg">
-              {includeRulers && (
-                <div className="flex">
-                  <div className="h-6 w-6 shrink-0 border-r border-b border-[#BDB6A9] bg-[#EAE5DC]" />
-                  <SheetRulerTop totalMm={A4_WIDTH_MM} />
-                </div>
-              )}
-
-              <div className="flex">
-                {includeRulers && <SheetRulerLeft totalMm={A4_HEIGHT_MM} />}
-
-                {/* Exact A4 Paper (210 × 297 mm) */}
-                <div
-                  className="relative shrink-0 bg-white"
-                  style={{
-                    width: `${A4_WIDTH_MM * SHEET_PX_PER_MM}px`,
-                    height: `${A4_HEIGHT_MM * SHEET_PX_PER_MM}px`,
-                  }}
-                >
+                  </div>
+                )}
+                <div className="inline-flex flex-col shadow-[0_18px_46px_rgba(0,0,0,0.16)]">
                   <div
-                    className="absolute flex items-start"
+                    onDragOver={(e) => {
+                      const hasPool =
+                        Boolean(draggingPoolCardId) ||
+                        e.dataTransfer.types.includes("application/x-vinylcard-pool-id");
+                      const hasSlot =
+                        Boolean(draggingSlotUid) ||
+                        e.dataTransfer.types.includes("application/x-vinylcard-slot-uid");
+                      if (!hasPool && !hasSlot) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      if (hasPool) {
+                        e.dataTransfer.dropEffect = "copy";
+                        if (!dragOverSheet) setDragOverSheet(true);
+                      } else {
+                        e.dataTransfer.dropEffect = "move";
+                        if (isDraggingOutsidePaper) setIsDraggingOutsidePaper(false);
+                      }
+                    }}
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                        setDragOverSheet(false);
+                      }
+                    }}
+                    onDrop={(e) => {
+                      const poolId =
+                        draggingPoolCardId ||
+                        e.dataTransfer.getData("application/x-vinylcard-pool-id");
+                      const slotUid =
+                        draggingSlotUid ||
+                        e.dataTransfer.getData("application/x-vinylcard-slot-uid");
+                      setDragOverSheet(false);
+                      setDraggingPoolCardId(null);
+                      if (poolId) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const found = cardPoolMap.get(poolId);
+                        if (found) {
+                          tryAddCardToSheet(found);
+                        }
+                        return;
+                      }
+                      if (slotUid) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setDraggingSlotUid(null);
+                        setDragOverSlotUid(null);
+                        setIsDraggingOutsidePaper(false);
+                      }
+                    }}
+                    className={`relative shrink-0 bg-white transition-shadow ${
+                      dragOverSheet
+                        ? "ring-2 ring-dashed ring-[#007AFF] ring-offset-4 dark:ring-[#0A84FF]"
+                        : draggingSlotUid && isDraggingOutsidePaper
+                          ? "ring-2 ring-dashed ring-[#FF3B30]/75 ring-offset-4 dark:ring-[#FF453A]/75"
+                          : ""
+                    }`}
                     style={{
-                      left: `${leftMarginMm * SHEET_PX_PER_MM}px`,
-                      top: `${topMarginMm * SHEET_PX_PER_MM}px`,
-                      gap: `${gapMm * SHEET_PX_PER_MM}px`,
+                      width: `${packResult.sheetWidthMm * SHEET_PX_PER_MM}px`,
+                      height: `${packResult.sheetHeightMm * SHEET_PX_PER_MM}px`,
                     }}
                   >
-                    {resolvedCards.map((slotCard, index) => {
-                      const slotIdx = index as 0 | 1;
-                      const isDragTarget =
-                        isTwoUp &&
-                        dragOverIndex === slotIdx &&
-                        draggingIndex !== null &&
-                        draggingIndex !== slotIdx;
-                      const isBeingDragged = isTwoUp && draggingIndex === slotIdx;
+                    {packResult.placements.length === 0 ? (
+                      <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-6 text-center text-[#86868B]">
+                        <Layers className="h-7 w-7 opacity-45" />
+                        <p className="text-xs font-medium">
+                          点击或拖拽上方卡片到此处开始 A4 自动排版
+                        </p>
+                      </div>
+                    ) : (
+                      packResult.placements.map((placed, index) => {
+                        const scaleFactor =
+                          (placed.rawWidthMm * SHEET_PX_PER_MM) / placed.widthPxPreview;
+                        const boxW = placed.widthMm * SHEET_PX_PER_MM;
+                        const boxH = placed.heightMm * SHEET_PX_PER_MM;
+                        const canReorder = packResult.placements.length > 1;
+                        const isBeingDragged = draggingSlotUid === placed.uid;
+                        const isDragTarget =
+                          canReorder &&
+                          dragOverSlotUid === placed.uid &&
+                          draggingSlotUid !== null &&
+                          draggingSlotUid !== placed.uid;
 
-                      return (
-                        <div
-                          key={`${slotIdx}-${slotCard.id}`}
-                          draggable={isTwoUp}
-                          onDragStart={(e) => {
-                            if (!isTwoUp) return;
-                            setDraggingIndex(slotIdx);
-                            e.dataTransfer.effectAllowed = "move";
-                            e.dataTransfer.setData("text/plain", String(slotIdx));
-                          }}
-                          onDragOver={(e) => {
-                            if (!isTwoUp) return;
-                            e.preventDefault();
-                            e.dataTransfer.dropEffect = "move";
-                            if (dragOverIndex !== slotIdx) {
-                              setDragOverIndex(slotIdx);
-                            }
-                          }}
-                          onDragLeave={() => {
-                            if (dragOverIndex === slotIdx) {
-                              setDragOverIndex(null);
-                            }
-                          }}
-                          onDrop={(e) => {
-                            if (!isTwoUp) return;
-                            e.preventDefault();
-                            const from =
-                              draggingIndex ??
-                              (Number(e.dataTransfer.getData("text/plain")) as 0 | 1);
-                            if (from !== slotIdx) {
-                              onSwapSlots();
-                            }
-                            setDraggingIndex(null);
-                            setDragOverIndex(null);
-                          }}
-                          onDragEnd={() => {
-                            setDraggingIndex(null);
-                            setDragOverIndex(null);
-                          }}
-                          className={`group relative flex flex-col transition-opacity ${
-                            isTwoUp ? "cursor-grab active:cursor-grabbing" : ""
-                          } ${isBeingDragged ? "opacity-55" : "opacity-100"}`}
-                        >
-                          {includeRulers && (
-                            <div className="absolute -top-4 left-0 flex items-center gap-1 font-mono text-[9.5px] whitespace-nowrap text-[#59534A] tabular-nums">
-                              {isTwoUp && (
-                                <GripHorizontal className="h-3 w-3 text-[#7A7368]" />
-                              )}
-                              <span>
-                                {isTwoUp ? `卡位 ${slotIdx + 1} · ` : ""}
-                                {widthCm} × {cardTotalCm} cm
-                              </span>
-                            </div>
-                          )}
-
-                          {!includeRulers && isTwoUp && (
-                            <div className="absolute -top-4 left-0 flex items-center gap-1 text-[9.5px] whitespace-nowrap text-[#6B655B] opacity-80 group-hover:opacity-100">
-                              <GripHorizontal className="h-3 w-3" />
-                              <span>拖动调序 · 卡位 {slotIdx + 1}</span>
-                            </div>
-                          )}
-
+                        return (
                           <div
-                            className={`transition-shadow ${
-                              isDragTarget
-                                ? "ring-2 ring-dashed ring-[#9E2A2B] ring-offset-2"
-                                : "ring-1 ring-[#CFC8BB]"
-                            }`}
-                            style={{
-                              width: `${sizeSpec.widthMm * SHEET_PX_PER_MM}px`,
-                              height: `${cardTotalHeightMm * SHEET_PX_PER_MM}px`,
+                            key={placed.uid}
+                            draggable
+                            onDragStart={(e) => {
+                              setDraggingSlotUid(placed.uid);
+                              setIsDraggingOutsidePaper(false);
+                              e.dataTransfer.effectAllowed = "move";
+                              e.dataTransfer.setData("application/x-vinylcard-slot-uid", placed.uid);
                             }}
+                            onDragOver={(e) => {
+                              if (!draggingSlotUid) return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              e.dataTransfer.dropEffect = "move";
+                              if (isDraggingOutsidePaper) setIsDraggingOutsidePaper(false);
+                              if (canReorder && dragOverSlotUid !== placed.uid) {
+                                setDragOverSlotUid(placed.uid);
+                              }
+                            }}
+                            onDragLeave={() => {
+                              if (dragOverSlotUid === placed.uid) {
+                                setDragOverSlotUid(null);
+                              }
+                            }}
+                            onDrop={(e) => {
+                              const fromUid =
+                                draggingSlotUid ||
+                                e.dataTransfer.getData("application/x-vinylcard-slot-uid");
+                              setDraggingSlotUid(null);
+                              setDragOverSlotUid(null);
+                              setIsDraggingOutsidePaper(false);
+                              if (!fromUid) return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              if (canReorder) {
+                                handleReorderSlots(fromUid, placed.uid);
+                              }
+                            }}
+                            onDragEnd={() => {
+                              setDraggingSlotUid(null);
+                              setDragOverSlotUid(null);
+                              setIsDraggingOutsidePaper(false);
+                            }}
+                            style={{
+                              position: "absolute",
+                              left: `${placed.xMm * SHEET_PX_PER_MM}px`,
+                              top: `${placed.yMm * SHEET_PX_PER_MM}px`,
+                              width: `${boxW}px`,
+                              height: `${boxH}px`,
+                            }}
+                            className={`group overflow-hidden cursor-grab active:cursor-grabbing transition-opacity ${
+                              isBeingDragged ? "opacity-45" : "opacity-100"
+                            } ${
+                              isDragTarget
+                                ? "ring-2 ring-dashed ring-[#1D1D1F] ring-offset-2"
+                                : "ring-1 ring-black/[0.1]"
+                            }`}
                           >
                             <div
                               style={{
-                                transform: `scale(${scaleFactor})`,
+                                transform: placed.rotated
+                                  ? `translateX(${boxW}px) rotate(90deg) scale(${scaleFactor})`
+                                  : `scale(${scaleFactor})`,
                                 transformOrigin: "top left",
                               }}
                             >
                               <VinylCard
-                                card={slotCard}
+                                card={placed.card}
                                 viewMode="unfolded"
-                                forcePurchaseFlap={includePurchaseInfo}
+                                forcePurchaseFlap={placed.includePurchaseInfo}
+                                disableSelectionAndDrag
                               />
                             </div>
+
+                            <div className="pointer-events-none absolute top-1 left-1 rounded bg-black/55 px-1.5 py-0.5 font-mono text-[9px] font-medium text-white opacity-0 transition-opacity group-hover:opacity-100">
+                              #{index + 1} · 拖出纸外可移除
+                            </div>
                           </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })
+                    )}
                   </div>
                 </div>
               </div>
             </div>
-          </div>
 
-          <div className="rounded-md border border-[#DFD9CE] bg-[#EFECE5] px-4 py-2.5 text-xs leading-relaxed text-[#4F4A41]">
-            <strong>所见即所得输出保障：</strong>导出的无损 PNG 与可编辑 PDF 均与上方 A4 预览保持 100% 一致的卡片顺序、购买信息开关状态、折线位置及物理尺寸；打印时请在系统弹窗选择 <strong>A4 纵向 · 100%（实际大小）</strong>。
-          </div>
-        </div>
+            {/* Footer Actions */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-black/[0.07] bg-white/45 px-6 py-4 backdrop-blur-[12px] dark:border-white/[0.08] dark:bg-white/[0.04]">
+              <div className="flex flex-wrap items-center gap-3 text-xs text-[#6E6E73] dark:text-[#98989D]">
+                <div className="flex items-center gap-2">
+                  <span className="whitespace-nowrap font-medium">PNG 清晰度</span>
+                  <AppleGlassSelect
+                    ariaLabel="无损 PNG 分辨率"
+                    size="sm"
+                    menuPlacement="top"
+                    value={exportWidth}
+                    options={EXPORT_WIDTH_OPTIONS}
+                    onChange={(nextWidth) => onExportWidthChange(nextWidth)}
+                    className="w-[215px]"
+                  />
+                </div>
 
-        {/* Footer Actions */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#DFD9CE] bg-[#F2EFE8] px-6 py-4">
-          <div className="flex items-center gap-2 text-xs text-[#59534A]">
-            <span>PNG 清晰度</span>
-            <select
-              aria-label="无损 PNG 分辨率"
-              value={exportWidth}
-              onChange={(e) => onExportWidthChange(Number(e.target.value))}
-              className="rounded border border-[#CFC8BB] bg-white px-2.5 py-1.5 text-xs font-medium text-[#171513] tabular-nums focus:outline-none"
-            >
-              <option value={2480}>2480px（300 DPI 印刷级无损）</option>
-              <option value={3000}>3000px（超清母版无压缩）</option>
-              <option value={4200}>4200px（500 DPI 极清母版）</option>
-            </select>
-          </div>
+                <div className="flex items-center gap-1.5">
+                  <span className="whitespace-nowrap font-medium">图片边框</span>
+                  <div className="inline-flex items-center gap-1 rounded-full bg-black/[0.05] p-1 dark:bg-white/[0.08]">
+                    <button
+                      type="button"
+                      onClick={() => onPngWithA4BorderChange(true)}
+                      title="以当前 A4 排版合成导出为一张图片"
+                      className={`rounded-full px-2.5 py-1 text-[11px] transition-colors whitespace-nowrap ${
+                        pngWithA4Border
+                          ? "am-glass-btn-contrast font-semibold"
+                          : "font-medium text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-[#F5F5F7]"
+                      }`}
+                    >
+                      带 A4 纸边框
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onPngWithA4BorderChange(false)}
+                      title="去掉 A4 白边，按卡片实际尺寸逐张独立导出"
+                      className={`rounded-full px-2.5 py-1 text-[11px] transition-colors whitespace-nowrap ${
+                        !pngWithA4Border
+                          ? "am-glass-btn-contrast font-semibold"
+                          : "font-medium text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-[#F5F5F7]"
+                      }`}
+                    >
+                      无白边独立图
+                    </button>
+                  </div>
+                </div>
+              </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={
+                    exportingPng || exportingPdf || packResult.placements.length === 0
+                  }
+                  onClick={handlePngClick}
+                  className="am-glass-btn inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium disabled:opacity-50 whitespace-nowrap"
+                >
+                  {exportingPng ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5 text-[#6E6E73] dark:text-[#98989D]" />
+                  )}
+                  <span>
+                    {exportingPng
+                      ? "生成 PNG 中..."
+                      : pngWithA4Border
+                        ? "导出 A4 排版 PNG"
+                        : packResult.placements.length > 1
+                          ? `导出 ${packResult.placements.length} 张无白边 PNG`
+                          : "导出无白边 PNG"}
+                  </span>
+                </button>
 
-
-            <button
-              type="button"
-              disabled={exportingPng || exportingPdf}
-              onClick={handlePngClick}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#171513] bg-white px-4 py-2 text-xs font-medium text-[#171513] transition-colors hover:bg-[#EFECE5] disabled:opacity-50 whitespace-nowrap"
-            >
-              {exportingPng ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Download className="h-3.5 w-3.5" />
-              )}
-              <span>{exportingPng ? "生成 PNG 中..." : "导出无损 PNG"}</span>
-            </button>
-
-            <button
-              type="button"
-              disabled={exportingPng || exportingPdf}
-              onClick={handlePdfClick}
-              className="inline-flex items-center gap-1.5 rounded-md bg-[#9E2A2B] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#822021] disabled:opacity-50 whitespace-nowrap"
-            >
-              {exportingPdf ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <FileText className="h-3.5 w-3.5" />
-              )}
-              <span>{exportingPdf ? "生成可编辑 PDF 中..." : "导出可编辑 PDF"}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onTriggerPrint}
-              className="inline-flex items-center gap-1.5 rounded-md bg-[#171513] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#2C2824] whitespace-nowrap"
-            >
-              <Printer className="h-3.5 w-3.5" />
-              <span>调起系统打印</span>
-            </button>
-          </div>
-        </div>
+                <button
+                  type="button"
+                  disabled={
+                    exportingPng || exportingPdf || packResult.placements.length === 0
+                  }
+                  onClick={handlePdfClick}
+                  className="am-glass-btn-primary inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold disabled:opacity-50 whitespace-nowrap"
+                >
+                  {exportingPdf ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FileText className="h-3.5 w-3.5" />
+                  )}
+                  <span>{exportingPdf ? "生成可编辑 PDF 中..." : "导出可编辑 PDF"}</span>
+                </button>
+              </div>
+            </div>
           </motion.div>
         </motion.div>
       )}
