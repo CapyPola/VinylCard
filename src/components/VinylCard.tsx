@@ -2,12 +2,30 @@ import React, { useEffect, useState } from "react";
 import { Disc3 } from "lucide-react";
 import { Reorder } from "motion/react";
 import {
+  canSpineFitText,
   getCoverShadowSpec,
   getEffectiveCardDimensions,
+  groupTracksByVinylSide,
+  isCdModuleVisible,
+  isLpModuleVisible,
+  normalizeCdModuleOrder,
+  normalizeLpModuleOrder,
   PAPER_STOCK_OPTIONS,
-  PRINT_SIZE_OPTIONS,
   resolveCoverArtCreditDisplay,
+  resolveCoverRadiusPct,
+  resolveEffectiveAwards,
+  resolveEffectiveCharacteristics,
+  resolveEffectiveEditionInfo,
+  resolveEffectiveTagline,
+  resolveLpTrackColumns,
+  resolveLpTrackDisplayMode,
+  resolveMetaColumnWidths,
   resolveModuleFontFamily,
+  resolveModuleFontScale,
+  resolveMoreAlbumsRadiusPct,
+  resolveShowSpineText,
+  resolveSpineDisplayMode,
+  resolveSpineTextColor,
   type CardTextModuleId,
   type VinylCardData,
 } from "../types/card";
@@ -75,12 +93,17 @@ export const VinylCard: React.FC<VinylCardProps> = ({
   className = "",
 }) => {
   const stock = PAPER_STOCK_OPTIONS[card.paperStock] ?? PAPER_STOCK_OPTIONS["crisp-white"];
-  const sizeSpec = PRINT_SIZE_OPTIONS[card.printSize] ?? PRINT_SIZE_OPTIONS["95x210"];
   const dims = getEffectiveCardDimensions(card);
   const shadowSpec = getCoverShadowSpec(card.coverShadow);
   const imgSrc = resolveDisplayCoverUrl(card.coverUrl);
-  const moreAlbums = (card.cdMoreAlbums ?? []).filter(Boolean);
-  const cdModules = card.cdModuleOrder ?? ["tagline", "editionInfo", "tracks", "awards", "moreAlbums"];
+  const moreAlbumsRadiusPct = resolveMoreAlbumsRadiusPct(card);
+  const coverRadiusPct = resolveCoverRadiusPct(card);
+  const cdMoreAlbums = (card.cdMoreAlbums ?? []).filter((u) => u.trim().length > 0);
+  const lpMoreAlbums = (card.lpMoreAlbums ?? []).filter((u) => u.trim().length > 0);
+  const cdModules = normalizeCdModuleOrder(card.cdModuleOrder);
+  const visibleCdModules = cdModules.filter((modId) => isCdModuleVisible(card, modId));
+  const lpModules = normalizeLpModuleOrder(card.lpModuleOrder);
+  const visibleLpModules = lpModules.filter((modId) => isLpModuleVisible(card, modId));
 
   const [autoBarColor, setAutoBarColor] = useState<string>(() =>
     imgSrc ? getCachedCoverColor(imgSrc) ?? "#C8C1B4" : "#C8C1B4"
@@ -127,9 +150,11 @@ export const VinylCard: React.FC<VinylCardProps> = ({
     card.reissueRegion.trim(),
   ].filter(Boolean);
 
-  const awards = card.awardsAndReviews.filter((a) => a.trim().length > 0);
+  const effectiveTagline = resolveEffectiveTagline(card);
+  const effectiveEditionInfo = resolveEffectiveEditionInfo(card);
+  const awards = resolveEffectiveAwards(card);
   const tracks = (card.tracklist ?? []).filter((t) => t.trim().length > 0);
-  const characteristics = card.musicalCharacteristics.filter((p) => p.trim().length > 0);
+  const characteristics = resolveEffectiveCharacteristics(card);
   const resolvedCredit = resolveCoverArtCreditDisplay(card);
   const hasCoverNote = Boolean(resolvedCredit || card.coverArtNote.trim());
   const showFlap = forcePurchaseFlap ?? (card.showPurchaseFlap !== false);
@@ -169,12 +194,15 @@ export const VinylCard: React.FC<VinylCardProps> = ({
   const backArtistText = formatBackArtistDisplay(card.personnel);
   const backYearText = card.originalYear.trim();
   const backLeftLabel = backArtistText || (backYearText ? "" : "Archival Sleeve");
+  const metaCols = resolveMetaColumnWidths(card);
 
   const getModuleFont = (moduleId: CardTextModuleId) =>
     resolveModuleFontFamily(card, moduleId);
+  const getModuleScale = (moduleId: CardTextModuleId) =>
+    resolveModuleFontScale(card, moduleId);
 
   const getModuleInteractiveProps = (moduleId: CardTextModuleId) => {
-    if (!onSelectModule || printMode) {
+    if (!onSelectModule || printMode || disableSelectionAndDrag) {
       return {};
     }
     const isSelected = selectedModule === moduleId;
@@ -204,14 +232,23 @@ export const VinylCard: React.FC<VinylCardProps> = ({
   const renderBackSquareInner = () => {
     const backProps = getModuleInteractiveProps("backPurchase");
     const backFont = getModuleFont("backPurchase");
+    const backScale = getModuleScale("backPurchase");
     const backCustomFont = Boolean(
       card.moduleFonts?.backPurchase && card.moduleFonts.backPurchase !== "default"
     );
+    const gradeVal = (card.recordGrade ?? "").trim();
+    const hasGrade = gradeVal.length > 0;
+    const backSubtitleText = backLeftLabel
+      ? backYearText
+        ? `${backLeftLabel}  · ${backYearText}`
+        : backLeftLabel
+      : backYearText;
+
     return (
     <div
       className="flex w-full shrink-0 flex-col px-[18px]"
       style={{
-        height: `${sizeSpec.backHeightPxPreview}px`,
+        height: `${dims.backHeightPxPreview}px`,
         fontFamily: backFont,
       }}
     >
@@ -227,7 +264,13 @@ export const VinylCard: React.FC<VinylCardProps> = ({
         }`}
       >
         <div>
-          <div className="flex items-center justify-between text-[10.5px] leading-[14px] font-semibold tracking-[0.08em] opacity-55">
+          <div
+            className="flex items-center justify-between font-semibold tracking-[0.08em] opacity-55"
+            style={{
+              fontSize: `${10.5 * backScale}px`,
+              lineHeight: `${14 * backScale}px`,
+            }}
+          >
             <span>购入记录</span>
             <span>PURCHASE LOG</span>
           </div>
@@ -236,23 +279,32 @@ export const VinylCard: React.FC<VinylCardProps> = ({
             className="mt-[10px] pb-[10px]"
             style={{ borderBottom: `1.5px solid ${stock.ruleHex}` }}
           >
-            <div className="truncate text-[16px] leading-[19px] font-bold tracking-[-0.015em]">
+            <div
+              className="font-bold tracking-[-0.015em] break-words"
+              style={{
+                fontSize: `${16 * backScale}px`,
+                lineHeight: `${19 * backScale}px`,
+              }}
+            >
               {card.title.trim() || "Untitled Album"}
             </div>
-            <div className="mt-[4px] flex items-center justify-between gap-2 text-[11px] leading-[15px] font-medium opacity-70 tabular-nums">
-              <div className="flex min-w-0 items-center">
-                {backLeftLabel && <span className="truncate">{backLeftLabel}</span>}
-                {backYearText && (
-                  <span className="shrink-0 whitespace-pre">
-                    {backLeftLabel ? `  · ${backYearText}` : backYearText}
-                  </span>
-                )}
+            <div
+              className="mt-[4px] flex items-start justify-between gap-2 font-medium opacity-70 tabular-nums"
+              style={{
+                fontSize: `${11 * backScale}px`,
+                lineHeight: `${15 * backScale}px`,
+              }}
+            >
+              <div className="min-w-0 flex-1 whitespace-normal break-words">
+                {backSubtitleText}
               </div>
               {card.catalogNumber.trim() && (
                 <span
-                  className={`shrink-0 text-[10.5px] leading-[15px] ${
-                    backCustomFont ? "" : "font-mono"
-                  }`}
+                  className={`shrink-0 ${backCustomFont ? "" : "font-mono"}`}
+                  style={{
+                    fontSize: `${10.5 * backScale}px`,
+                    lineHeight: `${15 * backScale}px`,
+                  }}
                 >
                   {card.catalogNumber.trim()}
                 </span>
@@ -261,44 +313,114 @@ export const VinylCard: React.FC<VinylCardProps> = ({
           </div>
         </div>
 
-        <div className="my-auto space-y-[16px] py-[8px] tabular-nums">
+        <div className={`my-auto py-[8px] tabular-nums ${hasGrade ? "space-y-[11px]" : "space-y-[16px]"}`}>
           <div
-            className="flex items-center justify-between gap-4 border-b border-dashed pb-[10px]"
+            className={`flex items-center justify-between gap-4 border-b border-dashed ${
+              hasGrade ? "pb-[8px]" : "pb-[10px]"
+            }`}
             style={{ borderColor: stock.subtleRuleHex }}
           >
-            <span className="shrink-0 text-[11.5px] leading-[16px] font-medium opacity-60">
+            <span
+              className="shrink-0 font-medium opacity-60"
+              style={{
+                fontSize: `${11.5 * backScale}px`,
+                lineHeight: `${16 * backScale}px`,
+              }}
+            >
               购买渠道
             </span>
-            <span className="truncate text-right text-[16px] leading-[20px] font-semibold">
+            <span
+              className="truncate text-right font-semibold"
+              style={{
+                fontSize: `${16 * backScale}px`,
+                lineHeight: `${20 * backScale}px`,
+              }}
+            >
               {(card.purchaseChannel ?? "").trim() || "—"}
             </span>
           </div>
 
           <div
-            className="flex items-center justify-between gap-4 border-b border-dashed pb-[10px]"
+            className={`flex items-center justify-between gap-4 border-b border-dashed ${
+              hasGrade ? "pb-[8px]" : "pb-[10px]"
+            }`}
             style={{ borderColor: stock.subtleRuleHex }}
           >
-            <span className="shrink-0 text-[11.5px] leading-[16px] font-medium opacity-60">
+            <span
+              className="shrink-0 font-medium opacity-60"
+              style={{
+                fontSize: `${11.5 * backScale}px`,
+                lineHeight: `${16 * backScale}px`,
+              }}
+            >
               购买时间
             </span>
-            <span className="truncate text-right text-[16px] leading-[20px] font-semibold">
+            <span
+              className="truncate text-right font-semibold"
+              style={{
+                fontSize: `${16 * backScale}px`,
+                lineHeight: `${20 * backScale}px`,
+              }}
+            >
               {formatPurchaseDateDisplay(card.purchaseDate)}
             </span>
           </div>
 
+          {hasGrade && (
+            <div
+              className="flex items-center justify-between gap-4 border-b border-dashed pb-[8px]"
+              style={{ borderColor: stock.subtleRuleHex }}
+            >
+              <span
+                className="shrink-0 font-medium opacity-60"
+                style={{
+                  fontSize: `${11.5 * backScale}px`,
+                  lineHeight: `${16 * backScale}px`,
+                }}
+              >
+                唱片成色
+              </span>
+              <span
+                className="truncate text-right font-semibold tracking-[0.02em]"
+                style={{
+                  fontSize: `${16 * backScale}px`,
+                  lineHeight: `${20 * backScale}px`,
+                }}
+              >
+                {gradeVal}
+              </span>
+            </div>
+          )}
+
           <div className="flex items-center justify-between gap-4">
-            <span className="shrink-0 text-[11.5px] leading-[16px] font-medium opacity-60">
+            <span
+              className="shrink-0 font-medium opacity-60"
+              style={{
+                fontSize: `${11.5 * backScale}px`,
+                lineHeight: `${16 * backScale}px`,
+              }}
+            >
               购入金额
             </span>
-            <span className="truncate text-right text-[23px] leading-[25px] font-bold tracking-[-0.01em]">
+            <span
+              className="truncate text-right font-bold tracking-[-0.01em]"
+              style={{
+                fontSize: `${23 * backScale}px`,
+                lineHeight: `${25 * backScale}px`,
+              }}
+            >
               {formatPurchasePriceDisplay(card.purchasePrice)}
             </span>
           </div>
         </div>
 
         <div
-          className="flex items-center justify-end pt-[10px] text-[9.5px] leading-[13px] opacity-50"
-          style={{ borderTop: `1px solid ${stock.subtleRuleHex}` }}
+          className="flex items-center justify-end pt-[10px] opacity-50"
+          style={{
+            borderTop: `1px solid ${stock.subtleRuleHex}`,
+            fontSize: `${9.5 * backScale}px`,
+            lineHeight: `${13 * backScale}px`,
+          }}
         >
           <span className="truncate">{card.genre.trim() || "Archive"}</span>
         </div>
@@ -319,11 +441,28 @@ export const VinylCard: React.FC<VinylCardProps> = ({
     const characteristicsProps = getModuleInteractiveProps("characteristics");
     const coverCreditProps = getModuleInteractiveProps("coverCredit");
 
+    const genreScale = getModuleScale("genre");
+    const titleScale = getModuleScale("title");
+    const personnelScale = getModuleScale("personnel");
+    const editionMetaScale = getModuleScale("editionMeta");
+    const taglineScale = getModuleScale("tagline");
+    const editionInfoScale = getModuleScale("editionInfo");
+    const awardsScale = getModuleScale("awards");
+    const tracksScale = getModuleScale("tracks");
+    const characteristicsScale = getModuleScale("characteristics");
+    const coverCreditScale = getModuleScale("coverCredit");
+    const moreAlbumsScale = getModuleScale("moreAlbums");
+
+    const lpTrackDisplayMode = resolveLpTrackDisplayMode(card);
+    const lpTrackCols = resolveLpTrackColumns(card, tracks.length);
+    const lpSideGroups =
+      lpTrackDisplayMode === "by-side" ? groupTracksByVinylSide(tracks) : [];
+
     return (
     <div
       className="flex w-full shrink-0 flex-col px-[18px] pt-0 pb-[14px]"
       style={{
-        height: `${sizeSpec.frontHeightPxPreview}px`,
+        height: `${dims.frontHeightPxPreview}px`,
       }}
     >
       <div
@@ -337,39 +476,52 @@ export const VinylCard: React.FC<VinylCardProps> = ({
         style={{ fontFamily: getModuleFont("genre") }}
       >
         <div
-          className="text-[20px] leading-[23px] font-bold tracking-[-0.015em]"
-          style={{ color: stock.inkHex }}
+          className="font-bold tracking-[-0.015em]"
+          style={{
+            color: stock.inkHex,
+            fontSize: `${20 * genreScale}px`,
+            lineHeight: `${23 * genreScale}px`,
+          }}
         >
           {card.genre.trim() || "Genre / Style"}
         </div>
       </div>
 
-      <div
-        className="relative aspect-square w-full shrink-0 bg-[#ECE8DF]"
-        style={{ boxShadow: shadowSpec.cssBoxShadow }}
-      >
-        <div className="h-full w-full overflow-hidden">
-          {imgSrc ? (
-            <img
-              src={imgSrc}
-              alt={`${card.title} album cover`}
-              referrerPolicy="no-referrer"
-              draggable={false}
-              className="pointer-events-none block h-full w-full object-cover object-center select-none"
-            />
-          ) : (
-            <div className="flex h-full w-full flex-col items-center justify-center bg-[#E4DFD4] px-6 text-center text-[#5A554C]">
-              <Disc3 className="mb-3 h-10 w-10 stroke-[1.25] opacity-60" />
-              <div className="text-xs font-semibold tracking-wider uppercase opacity-75">
-                {card.originalLabel || "Archival Sleeve"}
+      {card.showLpCover !== false && (
+        <div
+          className="relative aspect-square w-full shrink-0"
+          style={{
+            boxShadow: shadowSpec.cssBoxShadow,
+            borderRadius: `${coverRadiusPct}%`,
+            backgroundColor: imgSrc ? "transparent" : "#ECE8DF",
+          }}
+        >
+          <div
+            className="h-full w-full overflow-hidden"
+            style={{ borderRadius: `${coverRadiusPct}%` }}
+          >
+            {imgSrc ? (
+              <img
+                src={imgSrc}
+                alt={`${card.title} album cover`}
+                referrerPolicy="no-referrer"
+                draggable={false}
+                className="pointer-events-none block h-full w-full object-cover object-center select-none"
+              />
+            ) : (
+              <div className="flex h-full w-full flex-col items-center justify-center bg-[#E4DFD4] px-6 text-center text-[#5A554C]">
+                <Disc3 className="mb-3 h-10 w-10 stroke-[1.25] opacity-60" />
+                <div className="text-xs font-semibold tracking-wider uppercase opacity-75">
+                  {card.originalLabel || "Archival Sleeve"}
+                </div>
+                <div className="mt-1 text-[10.5px] opacity-60">
+                  上传图片或解析链接以载入唱片封面
+                </div>
               </div>
-              <div className="mt-1 text-[10.5px] opacity-60">
-                上传图片或解析链接以载入唱片封面
-              </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       <div
         {...titleProps}
@@ -377,8 +529,12 @@ export const VinylCard: React.FC<VinylCardProps> = ({
         style={{ fontFamily: getModuleFont("title") }}
       >
         <h2
-          className="text-[20px] leading-[23px] font-bold tracking-[-0.02em] break-words"
-          style={{ color: stock.inkHex }}
+          className="font-bold tracking-[-0.02em] break-words"
+          style={{
+            color: stock.inkHex,
+            fontSize: `${20 * titleScale}px`,
+            lineHeight: `${23 * titleScale}px`,
+          }}
         >
           {card.title.trim() || "Untitled Album"}
         </h2>
@@ -392,10 +548,16 @@ export const VinylCard: React.FC<VinylCardProps> = ({
       <div className="flex shrink-0 items-center justify-between py-[4px]">
         <div
           {...personnelProps}
-          className={`min-w-0 flex-1 pr-[12px] text-[10px] leading-[14px] font-medium break-words self-center ${
-            personnelProps.className ?? ""
-          }`}
-          style={{ color: stock.inkHex, fontFamily: getModuleFont("personnel") }}
+          className={`min-w-0 shrink-0 font-medium break-words self-center ${
+            hasRightColumn ? "pr-[12px]" : ""
+          } ${personnelProps.className ?? ""}`}
+          style={{
+            width: hasRightColumn ? `${metaCols.leftPct}%` : "100%",
+            color: stock.inkHex,
+            fontFamily: getModuleFont("personnel"),
+            fontSize: `${10 * personnelScale}px`,
+            lineHeight: `${14 * personnelScale}px`,
+          }}
         >
           <div className="whitespace-pre-line break-words">
             {card.personnel.trim() || "—"}
@@ -410,15 +572,21 @@ export const VinylCard: React.FC<VinylCardProps> = ({
             />
             <div
               {...editionMetaProps}
-              className={`min-w-0 flex-1 pl-[12px] flex flex-col justify-center text-right text-[9.5px] leading-[13px] font-medium tabular-nums self-center ${
+              className={`min-w-0 shrink-0 pl-[12px] flex flex-col justify-center text-right font-medium tabular-nums self-center ${
                 editionMetaProps.className ?? ""
               }`}
-              style={{ color: stock.inkHex, fontFamily: getModuleFont("editionMeta") }}
+              style={{
+                width: `calc(${metaCols.rightPct}% - 1px)`,
+                color: stock.inkHex,
+                fontFamily: getModuleFont("editionMeta"),
+                fontSize: `${9.5 * editionMetaScale}px`,
+                lineHeight: `${13 * editionMetaScale}px`,
+              }}
             >
               {hasOriginalMeta && (
-                <div className="flex items-center justify-end gap-[4px] text-right whitespace-nowrap overflow-hidden">
+                <div className="flex items-start justify-end gap-[4px] text-right">
                   <span
-                    className="inline-flex items-center justify-center rounded-full shrink-0"
+                    className="mt-[0.5px] inline-flex items-center justify-center rounded-full shrink-0"
                     style={{
                       width: "12px",
                       height: "12px",
@@ -432,14 +600,16 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                   >
                     首
                   </span>
-                  <span className="truncate">{originalParts.join(" / ")}</span>
+                  <span className="min-w-0 whitespace-normal break-words">
+                    {originalParts.join(" / ")}
+                  </span>
                 </div>
               )}
 
               {hasReissueMeta && (
-                <div className="mt-[2px] flex items-center justify-end gap-[4px] text-right whitespace-nowrap overflow-hidden">
+                <div className="mt-[2px] flex items-start justify-end gap-[4px] text-right">
                   <span
-                    className="inline-flex items-center justify-center rounded-full shrink-0"
+                    className="mt-[0.5px] inline-flex items-center justify-center rounded-full shrink-0"
                     style={{
                       width: "12px",
                       height: "12px",
@@ -453,12 +623,14 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                   >
                     再
                   </span>
-                  <span className="truncate">{reissueParts.join(" / ")}</span>
+                  <span className="min-w-0 whitespace-normal break-words">
+                    {reissueParts.join(" / ")}
+                  </span>
                 </div>
               )}
 
               {card.catalogNumber.trim() && (
-                <div className="mt-[2px] tracking-[0.01em] tabular-nums truncate">
+                <div className="mt-[2px] tracking-[0.01em] tabular-nums whitespace-normal break-words">
                   {card.catalogNumber.trim()}
                 </div>
               )}
@@ -473,169 +645,360 @@ export const VinylCard: React.FC<VinylCardProps> = ({
       />
 
       <div className="flex-1 overflow-hidden">
-        {card.tagline.trim() && (
-          <>
-            <div
-              {...taglineProps}
-              className={`py-[4.5px] text-[10.5px] leading-[14px] font-bold break-words ${
-                taglineProps.className ?? ""
-              }`}
-              style={{ color: stock.inkHex, fontFamily: getModuleFont("tagline") }}
-            >
-              {card.tagline.trim()}
-            </div>
-            <div
-              className="h-px w-full"
-              style={{ backgroundColor: stock.subtleRuleHex }}
-            />
-          </>
-        )}
+        {(() => {
+          const canReorderLpModules =
+            !disableSelectionAndDrag && !printMode && Boolean(onChange);
 
-        {card.editionInfo.trim() && (
-          <>
-            <div
-              {...editionInfoProps}
-              className={`py-[4px] ${editionInfoProps.className ?? ""}`}
-              style={{ fontFamily: getModuleFont("editionInfo") }}
-            >
-              <div
-                className="mb-[4px] text-[9px] leading-[12px] font-bold tracking-[0.02em]"
-                style={{ color: stock.inkHex }}
-              >
-                版本信息
-              </div>
-              <p
-                className="text-[8.2px] leading-[11.5px] whitespace-pre-line break-words"
-                style={{ color: stock.inkHex }}
-              >
-                {card.editionInfo.trim()}
-              </p>
-            </div>
-            <div
-              className="h-px w-full"
-              style={{ backgroundColor: stock.subtleRuleHex }}
-            />
-          </>
-        )}
+          const handleVisibleLpReorder = (nextVisible: CardTextModuleId[]) => {
+            if (!canReorderLpModules) return;
+            const visibleSet = new Set(visibleLpModules);
+            let visIdx = 0;
+            const mergedOrder = lpModules.map((id) =>
+              visibleSet.has(id) ? (nextVisible[visIdx++] ?? id) : id
+            );
+            onChange?.((prev) => ({
+              ...prev,
+              lpModuleOrder: mergedOrder,
+              updatedAt: Date.now(),
+            }));
+          };
 
-        {awards.length > 0 && (
-          <>
-            <div
-              {...awardsProps}
-              className={`py-[4px] ${awardsProps.className ?? ""}`}
-              style={{ fontFamily: getModuleFont("awards") }}
-            >
-              <div
-                className="mb-[4px] text-[9px] leading-[12px] font-bold tracking-[0.02em]"
-                style={{ color: stock.inkHex }}
-              >
-                奖项/评价
-              </div>
-              <ul className="space-y-[3px] text-[8.2px] leading-[11.5px]">
-                {awards.map((item, idx) => (
-                  <li key={idx} className="flex items-start">
-                    <span className="w-[9px] shrink-0 font-bold">·</span>
-                    <span className="min-w-0 flex-1 break-words">
-                      {item.trim().replace(/^[·•\-]\s*/, "")}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <div
-              className="h-px w-full"
-              style={{ backgroundColor: stock.subtleRuleHex }}
-            />
-          </>
-        )}
-
-        {tracks.length > 0 && (
-          <>
-            <div
-              {...tracksProps}
-              className={`py-[4px] ${tracksProps.className ?? ""}`}
-              style={{ fontFamily: getModuleFont("tracks") }}
-            >
-              <div
-                className="mb-[4px] text-[9px] leading-[12px] font-bold tracking-[0.02em]"
-                style={{ color: stock.inkHex }}
-              >
-                曲目列表
-              </div>
-              <ul
-                className={`text-[8px] leading-[11px] tabular-nums ${
-                  tracks.length >= 6
-                    ? "grid grid-cols-2 gap-x-[12px] gap-y-[1px]"
-                    : "space-y-[1px]"
-                }`}
-              >
-                {tracks.map((track, idx) => (
-                  <li key={idx} className="break-words">
-                    {track}
-                  </li>
-                ))}
-              </ul>
-            </div>
-            {(characteristics.length > 0 || hasCoverNote) && (
+          const renderLpModuleBlock = (
+            modId: CardTextModuleId,
+            showDividerBelow: boolean
+          ) => {
+            const dividerEl = showDividerBelow ? (
               <div
                 className="h-px w-full"
                 style={{ backgroundColor: stock.subtleRuleHex }}
               />
-            )}
-          </>
-        )}
+            ) : null;
 
-        {characteristics.length > 0 && (
-          <>
-            <div
-              {...characteristicsProps}
-              className={`py-[4px] ${characteristicsProps.className ?? ""}`}
-              style={{ fontFamily: getModuleFont("characteristics") }}
-            >
-              <div
-                className="mb-[4px] text-[9px] leading-[12px] font-bold tracking-[0.02em]"
-                style={{ color: stock.inkHex }}
+            switch (modId) {
+              case "tagline":
+                return (
+                  <div key="tagline">
+                    <div
+                      {...taglineProps}
+                      className={`py-[4.5px] font-bold whitespace-pre-line break-words ${
+                        taglineProps.className ?? ""
+                      }`}
+                      style={{
+                        color: stock.inkHex,
+                        fontFamily: getModuleFont("tagline"),
+                        fontSize: `${10.5 * taglineScale}px`,
+                        lineHeight: `${14 * taglineScale}px`,
+                      }}
+                    >
+                      {effectiveTagline}
+                    </div>
+                    {dividerEl}
+                  </div>
+                );
+              case "editionInfo":
+                return (
+                  <div key="editionInfo">
+                    <div
+                      {...editionInfoProps}
+                      className={`py-[4px] ${editionInfoProps.className ?? ""}`}
+                      style={{ fontFamily: getModuleFont("editionInfo") }}
+                    >
+                      <div
+                        className="mb-[4px] font-bold tracking-[0.02em]"
+                        style={{
+                          color: stock.inkHex,
+                          fontSize: `${9 * editionInfoScale}px`,
+                          lineHeight: `${12 * editionInfoScale}px`,
+                        }}
+                      >
+                        版本信息
+                      </div>
+                      <p
+                        className="whitespace-pre-line break-words"
+                        style={{
+                          color: stock.inkHex,
+                          fontSize: `${8.2 * editionInfoScale}px`,
+                          lineHeight: `${11.5 * editionInfoScale}px`,
+                        }}
+                      >
+                        {effectiveEditionInfo}
+                      </p>
+                    </div>
+                    {dividerEl}
+                  </div>
+                );
+              case "awards":
+                return (
+                  <div key="awards">
+                    <div
+                      {...awardsProps}
+                      className={`py-[4px] ${awardsProps.className ?? ""}`}
+                      style={{ fontFamily: getModuleFont("awards") }}
+                    >
+                      <div
+                        className="mb-[4px] font-bold tracking-[0.02em]"
+                        style={{
+                          color: stock.inkHex,
+                          fontSize: `${9 * awardsScale}px`,
+                          lineHeight: `${12 * awardsScale}px`,
+                        }}
+                      >
+                        奖项/评价
+                      </div>
+                      <ul
+                        className="space-y-[3px]"
+                        style={{
+                          fontSize: `${8.2 * awardsScale}px`,
+                          lineHeight: `${11.5 * awardsScale}px`,
+                        }}
+                      >
+                        {awards.map((item, idx) => (
+                          <li key={idx} className="flex items-start">
+                            <span className="w-[9px] shrink-0 font-bold">·</span>
+                            <span className="min-w-0 flex-1 break-words">
+                              {item.trim().replace(/^[·•\-]\s*/, "")}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                    {dividerEl}
+                  </div>
+                );
+              case "tracks":
+                return (
+                  <div key="tracks">
+                    <div
+                      {...tracksProps}
+                      className={`py-[4px] ${tracksProps.className ?? ""}`}
+                      style={{ fontFamily: getModuleFont("tracks") }}
+                    >
+                      <div
+                        className="mb-[4px] font-bold tracking-[0.02em]"
+                        style={{
+                          color: stock.inkHex,
+                          fontSize: `${9 * tracksScale}px`,
+                          lineHeight: `${12 * tracksScale}px`,
+                        }}
+                      >
+                        曲目列表
+                      </div>
+                      {lpTrackDisplayMode === "by-side" ? (
+                        <div
+                          className={`tabular-nums ${
+                            lpTrackCols === 2
+                              ? "grid grid-cols-2 gap-x-[12px] gap-y-[6px]"
+                              : "space-y-[5px]"
+                          }`}
+                          style={{
+                            fontSize: `${8 * tracksScale}px`,
+                            lineHeight: `${11 * tracksScale}px`,
+                          }}
+                        >
+                          {lpSideGroups.map((group, gIdx) => (
+                            <div key={group.sideLabel || `side-${gIdx}`} className="min-w-0">
+                              {group.sideLabel && (
+                                <div
+                                  className="mb-[1.5px] font-bold tracking-[0.04em] opacity-70"
+                                  style={{
+                                    fontSize: `${7.5 * tracksScale}px`,
+                                    lineHeight: `${10 * tracksScale}px`,
+                                  }}
+                                >
+                                  {group.sideLabel}
+                                </div>
+                              )}
+                              <ul className="space-y-[1px]">
+                                {group.tracks.map((track, tIdx) => (
+                                  <li key={tIdx} className="whitespace-normal break-words">
+                                    {track}
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <ul
+                          className={`tabular-nums ${
+                            lpTrackCols === 2
+                              ? "grid grid-cols-2 gap-x-[12px] gap-y-[1px]"
+                              : "space-y-[1px]"
+                          }`}
+                          style={{
+                            fontSize: `${8 * tracksScale}px`,
+                            lineHeight: `${11 * tracksScale}px`,
+                          }}
+                        >
+                          {tracks.map((track, idx) => (
+                            <li key={idx} className="whitespace-normal break-words">
+                              {track}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                    {dividerEl}
+                  </div>
+                );
+              case "characteristics":
+                return (
+                  <div key="characteristics">
+                    <div
+                      {...characteristicsProps}
+                      className={`py-[4px] ${characteristicsProps.className ?? ""}`}
+                      style={{ fontFamily: getModuleFont("characteristics") }}
+                    >
+                      <div
+                        className="mb-[4px] font-bold tracking-[0.02em]"
+                        style={{
+                          color: stock.inkHex,
+                          fontSize: `${9 * characteristicsScale}px`,
+                          lineHeight: `${12 * characteristicsScale}px`,
+                        }}
+                      >
+                        音乐特性
+                      </div>
+                      <ul
+                        className="space-y-[3px]"
+                        style={{
+                          fontSize: `${8.2 * characteristicsScale}px`,
+                          lineHeight: `${11.5 * characteristicsScale}px`,
+                        }}
+                      >
+                        {characteristics.map((para, idx) => (
+                          <li key={idx} className="flex items-start">
+                            <span className="w-[9px] shrink-0 font-bold">·</span>
+                            <span className="min-w-0 flex-1 whitespace-pre-line break-words">
+                              {para.trim().replace(/^[·•\-]\s*/, "")}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                    {dividerEl}
+                  </div>
+                );
+              case "coverCredit":
+                return (
+                  <div key="coverCredit">
+                    <div
+                      {...coverCreditProps}
+                      className={`py-[4px] opacity-90 ${
+                        coverCreditProps.className ?? ""
+                      }`}
+                      style={{
+                        fontFamily: getModuleFont("coverCredit"),
+                        fontSize: `${8 * coverCreditScale}px`,
+                        lineHeight: `${11 * coverCreditScale}px`,
+                      }}
+                    >
+                      {resolvedCredit && (
+                        <div
+                          className={`${
+                            card.coverArtNote.trim() ? "mb-[4px]" : ""
+                          } font-medium whitespace-pre-wrap break-words`}
+                        >
+                          {resolvedCredit.startsWith("*")
+                            ? resolvedCredit
+                            : `*${resolvedCredit}`}
+                        </div>
+                      )}
+                      {card.coverArtNote.trim() && (
+                        <p className="whitespace-pre-line break-words">
+                          {card.coverArtNote.trim()}
+                        </p>
+                      )}
+                    </div>
+                    {dividerEl}
+                  </div>
+                );
+              case "moreAlbums": {
+                const moreAlbumsProps = getModuleInteractiveProps("moreAlbums");
+                const displayAlbums = lpMoreAlbums.slice(0, 8);
+                return (
+                  <div key="moreAlbums">
+                    <div
+                      {...moreAlbumsProps}
+                      className={`py-[4px] ${moreAlbumsProps.className ?? ""}`}
+                      style={{ fontFamily: getModuleFont("moreAlbums") }}
+                    >
+                      <div
+                        className="mb-[4px] font-bold tracking-[0.02em]"
+                        style={{
+                          color: stock.inkHex,
+                          fontSize: `${9 * moreAlbumsScale}px`,
+                          lineHeight: `${12 * moreAlbumsScale}px`,
+                        }}
+                      >
+                        更多专辑
+                      </div>
+                      <div className="grid grid-cols-4 gap-[6px]">
+                        {displayAlbums.map((albumUrl, idx) => {
+                          const thumb = resolveDisplayCoverUrl(albumUrl);
+                          return (
+                            <div
+                              key={idx}
+                              style={{ borderRadius: `${moreAlbumsRadiusPct}%` }}
+                              className="aspect-square overflow-hidden border border-black/10 bg-black/5"
+                            >
+                              {thumb && (
+                                <img
+                                  src={thumb}
+                                  alt={`Other album ${idx + 1}`}
+                                  draggable={false}
+                                  className="pointer-events-none h-full w-full object-cover select-none"
+                                  referrerPolicy="no-referrer"
+                                />
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                    {dividerEl}
+                  </div>
+                );
+              }
+              default:
+                return null;
+            }
+          };
+
+          if (canReorderLpModules) {
+            return (
+              <Reorder.Group
+                axis="y"
+                values={visibleLpModules}
+                onReorder={handleVisibleLpReorder}
+                className="flex flex-col space-y-0"
               >
-                音乐特性
-              </div>
-              <ul className="space-y-[3px] text-[8.2px] leading-[11.5px]">
-                {characteristics.map((para, idx) => (
-                  <li key={idx} className="flex items-start">
-                    <span className="w-[9px] shrink-0 font-bold">·</span>
-                    <span className="min-w-0 flex-1 whitespace-pre-line break-words">
-                      {para.trim().replace(/^[·•\-]\s*/, "")}
-                    </span>
-                  </li>
+                {visibleLpModules.map((modId, idx) => (
+                  <Reorder.Item
+                    key={modId}
+                    value={modId}
+                    whileHover={{ scale: 1.003 }}
+                    whileTap={{ scale: 0.99, backgroundColor: "rgba(0,0,0,0.025)" }}
+                    transition={{ type: "spring", stiffness: 260, damping: 34 }}
+                    className="cursor-grab active:cursor-grabbing rounded transition-colors"
+                  >
+                    {renderLpModuleBlock(modId, idx < visibleLpModules.length - 1)}
+                  </Reorder.Item>
                 ))}
-              </ul>
-            </div>
-            {hasCoverNote && (
-              <div
-                className="h-px w-full"
-                style={{ backgroundColor: stock.subtleRuleHex }}
-              />
-            )}
-          </>
-        )}
+              </Reorder.Group>
+            );
+          }
 
-        {hasCoverNote && (
-          <div
-            {...coverCreditProps}
-            className={`pt-[4px] text-[8px] leading-[11px] opacity-90 ${
-              coverCreditProps.className ?? ""
-            }`}
-            style={{ fontFamily: getModuleFont("coverCredit") }}
-          >
-            {resolvedCredit && (
-              <div className="mb-[4px] font-medium whitespace-pre-wrap break-words">
-                {resolvedCredit.startsWith("*") ? resolvedCredit : `*${resolvedCredit}`}
-              </div>
-            )}
-            {card.coverArtNote.trim() && (
-              <p className="whitespace-pre-line break-words">{card.coverArtNote.trim()}</p>
-            )}
-          </div>
-        )}
+          return (
+            <div className="flex flex-col space-y-0">
+              {visibleLpModules.map((modId, idx) => (
+                <div key={modId}>
+                  {renderLpModuleBlock(modId, idx < visibleLpModules.length - 1)}
+                </div>
+              ))}
+            </div>
+          );
+        })()}
       </div>
     </div>
     );
@@ -644,9 +1007,17 @@ export const VinylCard: React.FC<VinylCardProps> = ({
   const renderCdBackSquareInner = () => {
     const backProps = getModuleInteractiveProps("backPurchase");
     const backFont = getModuleFont("backPurchase");
+    const backScale = getModuleScale("backPurchase");
     const backCustomFont = Boolean(
       card.moduleFonts?.backPurchase && card.moduleFonts.backPurchase !== "default"
     );
+    const gradeVal = (card.recordGrade ?? "").trim();
+    const hasGrade = gradeVal.length > 0;
+    const backSubtitleText = backLeftLabel
+      ? backYearText
+        ? `${backLeftLabel} · ${backYearText}`
+        : backLeftLabel
+      : backYearText;
 
     return (
       <div
@@ -668,7 +1039,13 @@ export const VinylCard: React.FC<VinylCardProps> = ({
           }`}
         >
           <div>
-            <div className="flex items-center justify-between text-[8px] leading-[11px] font-semibold tracking-[0.08em] opacity-55">
+            <div
+              className="flex items-center justify-between font-semibold tracking-[0.08em] opacity-55"
+              style={{
+                fontSize: `${8 * backScale}px`,
+                lineHeight: `${11 * backScale}px`,
+              }}
+            >
               <span>购入记录 / 更多专辑</span>
               <span>PURCHASE LOG</span>
             </div>
@@ -677,23 +1054,32 @@ export const VinylCard: React.FC<VinylCardProps> = ({
               className="mt-[5px] pb-[5px]"
               style={{ borderBottom: `1.5px solid ${stock.ruleHex}` }}
             >
-              <div className="truncate text-[12px] leading-[14.5px] font-bold tracking-[-0.015em]">
+              <div
+                className="font-bold tracking-[-0.015em] break-words"
+                style={{
+                  fontSize: `${12 * backScale}px`,
+                  lineHeight: `${14.5 * backScale}px`,
+                }}
+              >
                 {card.title.trim() || "Untitled Album"}
               </div>
-              <div className="mt-[2px] flex items-center justify-between gap-1.5 text-[8.5px] leading-[11px] font-medium opacity-70 tabular-nums">
-                <div className="flex min-w-0 items-center">
-                  {backLeftLabel && <span className="truncate">{backLeftLabel}</span>}
-                  {backYearText && (
-                    <span className="shrink-0 whitespace-pre">
-                      {backLeftLabel ? ` · ${backYearText}` : backYearText}
-                    </span>
-                  )}
+              <div
+                className="mt-[2px] flex items-start justify-between gap-1.5 font-medium opacity-70 tabular-nums"
+                style={{
+                  fontSize: `${8.5 * backScale}px`,
+                  lineHeight: `${11 * backScale}px`,
+                }}
+              >
+                <div className="min-w-0 flex-1 whitespace-normal break-words">
+                  {backSubtitleText}
                 </div>
                 {card.catalogNumber.trim() && (
                   <span
-                    className={`shrink-0 text-[8px] leading-[11px] ${
-                      backCustomFont ? "" : "font-mono"
-                    }`}
+                    className={`shrink-0 ${backCustomFont ? "" : "font-mono"}`}
+                    style={{
+                      fontSize: `${8 * backScale}px`,
+                      lineHeight: `${11 * backScale}px`,
+                    }}
                   >
                     {card.catalogNumber.trim()}
                   </span>
@@ -702,44 +1088,118 @@ export const VinylCard: React.FC<VinylCardProps> = ({
             </div>
           </div>
 
-          <div className="my-auto space-y-[8px] py-[4px] tabular-nums">
+          <div
+            className={`my-auto py-[4px] tabular-nums ${
+              hasGrade ? "space-y-[5px]" : "space-y-[8px]"
+            }`}
+          >
             <div
-              className="flex items-center justify-between gap-2 border-b border-dashed pb-[6px]"
+              className={`flex items-center justify-between gap-2 border-b border-dashed ${
+                hasGrade ? "pb-[4px]" : "pb-[6px]"
+              }`}
               style={{ borderColor: stock.subtleRuleHex }}
             >
-              <span className="shrink-0 text-[8.5px] leading-[12px] font-medium opacity-60">
+              <span
+                className="shrink-0 font-medium opacity-60"
+                style={{
+                  fontSize: `${8.5 * backScale}px`,
+                  lineHeight: `${12 * backScale}px`,
+                }}
+              >
                 购买渠道
               </span>
-              <span className="truncate text-right text-[11.5px] leading-[14px] font-semibold">
+              <span
+                className="truncate text-right font-semibold"
+                style={{
+                  fontSize: `${11.5 * backScale}px`,
+                  lineHeight: `${14 * backScale}px`,
+                }}
+              >
                 {(card.purchaseChannel ?? "").trim() || "—"}
               </span>
             </div>
 
             <div
-              className="flex items-center justify-between gap-2 border-b border-dashed pb-[6px]"
+              className={`flex items-center justify-between gap-2 border-b border-dashed ${
+                hasGrade ? "pb-[4px]" : "pb-[6px]"
+              }`}
               style={{ borderColor: stock.subtleRuleHex }}
             >
-              <span className="shrink-0 text-[8.5px] leading-[12px] font-medium opacity-60">
+              <span
+                className="shrink-0 font-medium opacity-60"
+                style={{
+                  fontSize: `${8.5 * backScale}px`,
+                  lineHeight: `${12 * backScale}px`,
+                }}
+              >
                 购买时间
               </span>
-              <span className="truncate text-right text-[11.5px] leading-[14px] font-semibold">
+              <span
+                className="truncate text-right font-semibold"
+                style={{
+                  fontSize: `${11.5 * backScale}px`,
+                  lineHeight: `${14 * backScale}px`,
+                }}
+              >
                 {formatPurchaseDateDisplay(card.purchaseDate)}
               </span>
             </div>
 
+            {hasGrade && (
+              <div
+                className="flex items-center justify-between gap-2 border-b border-dashed pb-[4px]"
+                style={{ borderColor: stock.subtleRuleHex }}
+              >
+                <span
+                  className="shrink-0 font-medium opacity-60"
+                  style={{
+                    fontSize: `${8.5 * backScale}px`,
+                    lineHeight: `${12 * backScale}px`,
+                  }}
+                >
+                  唱片成色
+                </span>
+                <span
+                  className="truncate text-right font-semibold tracking-[0.02em]"
+                  style={{
+                    fontSize: `${11.5 * backScale}px`,
+                    lineHeight: `${14 * backScale}px`,
+                  }}
+                >
+                  {gradeVal}
+                </span>
+              </div>
+            )}
+
             <div className="flex items-center justify-between gap-2">
-              <span className="shrink-0 text-[8.5px] leading-[12px] font-medium opacity-60">
+              <span
+                className="shrink-0 font-medium opacity-60"
+                style={{
+                  fontSize: `${8.5 * backScale}px`,
+                  lineHeight: `${12 * backScale}px`,
+                }}
+              >
                 购入金额
               </span>
-              <span className="truncate text-right text-[16px] leading-[18px] font-bold tracking-[-0.01em]">
+              <span
+                className="truncate text-right font-bold tracking-[-0.01em]"
+                style={{
+                  fontSize: `${16 * backScale}px`,
+                  lineHeight: `${18 * backScale}px`,
+                }}
+              >
                 {formatPurchasePriceDisplay(card.purchasePrice)}
               </span>
             </div>
           </div>
 
           <div
-            className="flex items-center justify-end pt-[5px] text-[7.5px] leading-[10px] opacity-50"
-            style={{ borderTop: `1px solid ${stock.subtleRuleHex}` }}
+            className="flex items-center justify-end pt-[5px] opacity-50"
+            style={{
+              borderTop: `1px solid ${stock.subtleRuleHex}`,
+              fontSize: `${7.5 * backScale}px`,
+              lineHeight: `${10 * backScale}px`,
+            }}
           >
             <span className="truncate">{card.genre.trim() || "CD Archive"}</span>
           </div>
@@ -748,48 +1208,106 @@ export const VinylCard: React.FC<VinylCardProps> = ({
     );
   };
 
-  const renderCdSpineInner = () => {
+  const renderSpineInner = (isCompactCd: boolean) => {
     if (!dims.isTrifold || dims.spineHeightPxPreview <= 0) return null;
     const compactSpine = dims.spineHeightMm < 8;
     const cat = card.catalogNumber.trim();
     const artist = formatBackArtistDisplay(card.personnel);
     const subParts = [artist, cat].filter(Boolean).join(" · ");
+    const displayMode = resolveSpineDisplayMode(card);
+    const showText =
+      resolveShowSpineText(card) &&
+      canSpineFitText(dims.spineHeightPxPreview, isCompactCd);
+    const spineTextHex =
+      resolveSpineTextColor(card) === "white" ? "#FFFFFF" : stock.inkHex;
+    const spineProps = getModuleInteractiveProps("spine");
+    const spineFont = getModuleFont("spine");
+    const spineScale = getModuleScale("spine");
+
+    const textBlock = showText ? (
+      <div
+        {...spineProps}
+        className={`flex min-w-0 flex-col items-center justify-center ${
+          displayMode === "solid" ? "w-full" : "flex-1 px-2"
+        } text-center ${spineProps.className ?? ""}`}
+        style={{ color: spineTextHex, fontFamily: spineFont }}
+      >
+        {compactSpine ? (
+          <div
+            className="w-full max-w-full truncate text-center font-bold tracking-[0.01em]"
+            style={{
+              fontSize: `${(isCompactCd ? 8 : 9.5) * spineScale}px`,
+              lineHeight: `${(isCompactCd ? 10 : 12) * spineScale}px`,
+            }}
+          >
+            {(card.title.trim() || (isCompactCd ? "CD Album" : "LP Album")) +
+              (subParts ? ` · ${subParts}` : "")}
+          </div>
+        ) : (
+          <div className="flex w-full max-w-full flex-col items-center justify-center text-center">
+            <div
+              className="w-full truncate text-center font-bold tracking-[-0.01em]"
+              style={{
+                fontSize: `${(isCompactCd ? 9 : 11) * spineScale}px`,
+                lineHeight: `${(isCompactCd ? 11.5 : 14) * spineScale}px`,
+              }}
+            >
+              {card.title.trim() || (isCompactCd ? "CD Album" : "LP Album")}
+            </div>
+            {subParts && (
+              <div
+                className="mt-[1px] w-full truncate text-center font-medium opacity-65 tabular-nums"
+                style={{
+                  fontSize: `${(isCompactCd ? 7.5 : 9) * spineScale}px`,
+                  lineHeight: `${(isCompactCd ? 9.5 : 11.5) * spineScale}px`,
+                }}
+              >
+                {subParts}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    ) : null;
+
+    if (displayMode === "solid") {
+      return (
+        <div
+          className={`relative flex w-full shrink-0 items-center ${
+            isCompactCd ? "px-[12px]" : "px-[18px]"
+          }`}
+          style={{
+            height: `${dims.spineHeightPxPreview}px`,
+          }}
+        >
+          <div
+            className="flex h-full w-full items-center justify-center px-2 transition-colors duration-200"
+            style={{ backgroundColor: effectiveBarColor }}
+          >
+            {textBlock}
+          </div>
+        </div>
+      );
+    }
 
     return (
       <div
-        className="relative flex w-full shrink-0 items-center justify-between px-[12px]"
+        className={`relative flex w-full shrink-0 items-center justify-between ${
+          isCompactCd ? "px-[12px]" : "px-[18px]"
+        }`}
         style={{
           height: `${dims.spineHeightPxPreview}px`,
-          borderTop: `1px dashed ${stock.subtleRuleHex}`,
-          borderBottom: `1px dashed ${stock.subtleRuleHex}`,
         }}
       >
         <div
-          className="h-[55%] w-[3px] shrink-0 rounded-full"
+          className={`h-[55%] shrink-0 rounded-full ${isCompactCd ? "w-[3px]" : "w-[4px]"}`}
           style={{ backgroundColor: effectiveBarColor }}
         />
 
-        <div className="min-w-0 flex-1 px-2 text-center">
-          {compactSpine ? (
-            <div className="truncate text-[8px] leading-[10px] font-bold tracking-[0.01em]">
-              {(card.title.trim() || "CD Album") + (subParts ? ` · ${subParts}` : "")}
-            </div>
-          ) : (
-            <div className="flex flex-col items-center justify-center">
-              <div className="w-full truncate text-[9px] leading-[11.5px] font-bold tracking-[-0.01em]">
-                {card.title.trim() || "CD Album"}
-              </div>
-              {subParts && (
-                <div className="mt-[1px] w-full truncate text-[7.5px] leading-[9.5px] font-medium opacity-65 tabular-nums">
-                  {subParts}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+        {textBlock}
 
         <div
-          className="h-[55%] w-[3px] shrink-0 rounded-full"
+          className={`h-[55%] shrink-0 rounded-full ${isCompactCd ? "w-[3px]" : "w-[4px]"}`}
           style={{ backgroundColor: effectiveBarColor }}
         />
       </div>
@@ -805,27 +1323,64 @@ export const VinylCard: React.FC<VinylCardProps> = ({
     const editionInfoProps = getModuleInteractiveProps("editionInfo");
     const tracksProps = getModuleInteractiveProps("tracks");
     const awardsProps = getModuleInteractiveProps("awards");
+    const characteristicsProps = getModuleInteractiveProps("characteristics");
+    const coverCreditProps = getModuleInteractiveProps("coverCredit");
 
-    const renderCdModuleBlock = (modId: CardTextModuleId) => {
+    const genreScale = getModuleScale("genre");
+    const titleScale = getModuleScale("title");
+    const personnelScale = getModuleScale("personnel");
+    const editionMetaScale = getModuleScale("editionMeta");
+    const taglineScale = getModuleScale("tagline");
+    const editionInfoScale = getModuleScale("editionInfo");
+    const tracksScale = getModuleScale("tracks");
+    const awardsScale = getModuleScale("awards");
+    const characteristicsScale = getModuleScale("characteristics");
+    const coverCreditScale = getModuleScale("coverCredit");
+    const moreAlbumsScale = getModuleScale("moreAlbums");
+
+    const canReorderCdModules = !disableSelectionAndDrag && !printMode && Boolean(onChange);
+
+    const handleVisibleReorder = (nextVisible: CardTextModuleId[]) => {
+      if (!canReorderCdModules) return;
+      const visibleSet = new Set(visibleCdModules);
+      let visIdx = 0;
+      const mergedOrder = cdModules.map((id) =>
+        visibleSet.has(id) ? (nextVisible[visIdx++] ?? id) : id
+      );
+      onChange?.((prev) => ({
+        ...prev,
+        cdModuleOrder: mergedOrder,
+        updatedAt: Date.now(),
+      }));
+    };
+
+    const renderCdModuleBlock = (modId: CardTextModuleId, showDividerBelow: boolean) => {
+      const dividerEl = showDividerBelow ? (
+        <div className="h-px w-full" style={{ backgroundColor: stock.subtleRuleHex }} />
+      ) : null;
+
       switch (modId) {
         case "tagline":
-          if (!card.tagline.trim()) return null;
           return (
             <div key="tagline">
               <div
                 {...taglineProps}
-                className={`py-[3px] text-[8.5px] leading-[11.5px] font-bold break-words ${
+                className={`py-[3px] font-bold whitespace-pre-line break-words ${
                   taglineProps.className ?? ""
                 }`}
-                style={{ color: stock.inkHex, fontFamily: getModuleFont("tagline") }}
+                style={{
+                  color: stock.inkHex,
+                  fontFamily: getModuleFont("tagline"),
+                  fontSize: `${8.5 * taglineScale}px`,
+                  lineHeight: `${11.5 * taglineScale}px`,
+                }}
               >
-                {card.tagline.trim()}
+                {effectiveTagline}
               </div>
-              <div className="h-px w-full" style={{ backgroundColor: stock.subtleRuleHex }} />
+              {dividerEl}
             </div>
           );
         case "editionInfo":
-          if (!card.editionInfo.trim()) return null;
           return (
             <div key="editionInfo">
               <div
@@ -834,23 +1389,30 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                 style={{ fontFamily: getModuleFont("editionInfo") }}
               >
                 <div
-                  className="mb-[2.5px] text-[7.5px] leading-[10px] font-bold tracking-[0.02em]"
-                  style={{ color: stock.inkHex }}
+                  className="mb-[2.5px] font-bold tracking-[0.02em]"
+                  style={{
+                    color: stock.inkHex,
+                    fontSize: `${7.5 * editionInfoScale}px`,
+                    lineHeight: `${10 * editionInfoScale}px`,
+                  }}
                 >
                   版本信息
                 </div>
                 <p
-                  className="text-[7.2px] leading-[10px] whitespace-pre-line break-words"
-                  style={{ color: stock.inkHex }}
+                  className="whitespace-pre-line break-words"
+                  style={{
+                    color: stock.inkHex,
+                    fontSize: `${7.2 * editionInfoScale}px`,
+                    lineHeight: `${10 * editionInfoScale}px`,
+                  }}
                 >
-                  {card.editionInfo.trim()}
+                  {effectiveEditionInfo}
                 </p>
               </div>
-              <div className="h-px w-full" style={{ backgroundColor: stock.subtleRuleHex }} />
+              {dividerEl}
             </div>
           );
         case "tracks":
-          if (tracks.length === 0) return null;
           return (
             <div key="tracks">
               <div
@@ -859,17 +1421,25 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                 style={{ fontFamily: getModuleFont("tracks") }}
               >
                 <div
-                  className="mb-[2.5px] text-[7.5px] leading-[10px] font-bold tracking-[0.02em]"
-                  style={{ color: stock.inkHex }}
+                  className="mb-[2.5px] font-bold tracking-[0.02em]"
+                  style={{
+                    color: stock.inkHex,
+                    fontSize: `${7.5 * tracksScale}px`,
+                    lineHeight: `${10 * tracksScale}px`,
+                  }}
                 >
                   曲目列表
                 </div>
                 <ul
-                  className={`text-[7px] leading-[9.5px] tabular-nums ${
+                  className={`tabular-nums ${
                     tracks.length >= 4
                       ? "grid grid-cols-2 gap-x-[8px] gap-y-[1px]"
                       : "space-y-[1px]"
                   }`}
+                  style={{
+                    fontSize: `${7 * tracksScale}px`,
+                    lineHeight: `${9.5 * tracksScale}px`,
+                  }}
                 >
                   {tracks.map((track, idx) => (
                     <li key={idx} className="truncate">
@@ -878,13 +1448,10 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                   ))}
                 </ul>
               </div>
-              {awards.length > 0 && (
-                <div className="h-px w-full" style={{ backgroundColor: stock.subtleRuleHex }} />
-              )}
+              {dividerEl}
             </div>
           );
         case "awards":
-          if (awards.length === 0) return null;
           return (
             <div key="awards">
               <div
@@ -893,12 +1460,22 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                 style={{ fontFamily: getModuleFont("awards") }}
               >
                 <div
-                  className="mb-[2px] text-[7.5px] leading-[10px] font-bold tracking-[0.02em]"
-                  style={{ color: stock.inkHex }}
+                  className="mb-[2.5px] font-bold tracking-[0.02em]"
+                  style={{
+                    color: stock.inkHex,
+                    fontSize: `${7.5 * awardsScale}px`,
+                    lineHeight: `${10 * awardsScale}px`,
+                  }}
                 >
                   奖项/评价
                 </div>
-                <ul className="space-y-[2px] text-[7px] leading-[9.5px]">
+                <ul
+                  className="space-y-[2px]"
+                  style={{
+                    fontSize: `${7 * awardsScale}px`,
+                    lineHeight: `${9.5 * awardsScale}px`,
+                  }}
+                >
                   {awards.map((item, idx) => (
                     <li key={idx} className="flex items-start">
                       <span className="w-[7px] shrink-0 font-bold">·</span>
@@ -909,11 +1486,84 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                   ))}
                 </ul>
               </div>
+              {dividerEl}
             </div>
           );
-        case "moreAlbums":
-          if (moreAlbums.length === 0) return null;
+        case "characteristics":
+          return (
+            <div key="characteristics">
+              <div
+                {...characteristicsProps}
+                className={`py-[3px] ${characteristicsProps.className ?? ""}`}
+                style={{ fontFamily: getModuleFont("characteristics") }}
+              >
+                <div
+                  className="mb-[2.5px] font-bold tracking-[0.02em]"
+                  style={{
+                    color: stock.inkHex,
+                    fontSize: `${7.5 * characteristicsScale}px`,
+                    lineHeight: `${10 * characteristicsScale}px`,
+                  }}
+                >
+                  音乐特性
+                </div>
+                <ul
+                  className="space-y-[2px]"
+                  style={{
+                    fontSize: `${7 * characteristicsScale}px`,
+                    lineHeight: `${9.5 * characteristicsScale}px`,
+                  }}
+                >
+                  {characteristics.map((para, idx) => (
+                    <li key={idx} className="flex items-start">
+                      <span className="w-[7px] shrink-0 font-bold">·</span>
+                      <span className="min-w-0 flex-1 whitespace-pre-line break-words">
+                        {para.trim().replace(/^[·•\-]\s*/, "")}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              {dividerEl}
+            </div>
+          );
+        case "coverCredit":
+          return (
+            <div key="coverCredit">
+              <div
+                {...coverCreditProps}
+                className={`py-[3px] opacity-90 ${
+                  coverCreditProps.className ?? ""
+                }`}
+                style={{
+                  fontFamily: getModuleFont("coverCredit"),
+                  fontSize: `${7 * coverCreditScale}px`,
+                  lineHeight: `${9.5 * coverCreditScale}px`,
+                }}
+              >
+                {resolvedCredit && (
+                  <div
+                    className={`${
+                      card.coverArtNote.trim() ? "mb-[2.5px]" : ""
+                    } font-medium whitespace-pre-wrap break-words`}
+                  >
+                    {resolvedCredit.startsWith("*")
+                      ? resolvedCredit
+                      : `*${resolvedCredit}`}
+                  </div>
+                )}
+                {card.coverArtNote.trim() && (
+                  <p className="whitespace-pre-line break-words">
+                    {card.coverArtNote.trim()}
+                  </p>
+                )}
+              </div>
+              {dividerEl}
+            </div>
+          );
+        case "moreAlbums": {
           const moreAlbumsProps = getModuleInteractiveProps("moreAlbums");
+          const displayAlbums = cdMoreAlbums.slice(0, 8);
           return (
             <div key="moreAlbums">
               <div
@@ -922,24 +1572,30 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                 style={{ fontFamily: getModuleFont("moreAlbums") }}
               >
                 <div
-                  className="mb-[2.5px] text-[7.5px] leading-[10px] font-bold tracking-[0.02em]"
-                  style={{ color: stock.inkHex }}
+                  className="mb-[2.5px] font-bold tracking-[0.02em]"
+                  style={{
+                    color: stock.inkHex,
+                    fontSize: `${7.5 * moreAlbumsScale}px`,
+                    lineHeight: `${10 * moreAlbumsScale}px`,
+                  }}
                 >
                   更多专辑
                 </div>
                 <div className="grid grid-cols-4 gap-1">
-                  {moreAlbums.slice(0, 8).map((albumUrl, idx) => {
+                  {displayAlbums.map((albumUrl, idx) => {
                     const thumb = resolveDisplayCoverUrl(albumUrl);
                     return (
                       <div
                         key={idx}
-                        className="aspect-square overflow-hidden rounded-[3px] border border-black/10 bg-black/5 dark:border-white/15"
+                        style={{ borderRadius: `${moreAlbumsRadiusPct}%` }}
+                        className="aspect-square overflow-hidden border border-black/10 bg-black/5"
                       >
                         {thumb && (
                           <img
                             src={thumb}
                             alt={`Other album ${idx + 1}`}
-                            className="h-full w-full object-cover select-none"
+                            draggable={false}
+                            className="pointer-events-none h-full w-full object-cover select-none"
                             referrerPolicy="no-referrer"
                           />
                         )}
@@ -948,9 +1604,10 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                   })}
                 </div>
               </div>
-              <div className="h-px w-full" style={{ backgroundColor: stock.subtleRuleHex }} />
+              {dividerEl}
             </div>
           );
+        }
         default:
           return null;
       }
@@ -974,8 +1631,12 @@ export const VinylCard: React.FC<VinylCardProps> = ({
           style={{ fontFamily: getModuleFont("genre") }}
         >
           <div
-            className="text-[13.5px] leading-[16px] font-bold tracking-[-0.015em]"
-            style={{ color: stock.inkHex }}
+            className="font-bold tracking-[-0.015em]"
+            style={{
+              color: stock.inkHex,
+              fontSize: `${13.5 * genreScale}px`,
+              lineHeight: `${16 * genreScale}px`,
+            }}
           >
             {card.genre.trim() || "Genre / Style"}
           </div>
@@ -983,10 +1644,17 @@ export const VinylCard: React.FC<VinylCardProps> = ({
 
         {card.showCdCover !== false && (
           <div
-            className="relative aspect-square w-full shrink-0 bg-[#ECE8DF]"
-            style={{ boxShadow: shadowSpec.cssBoxShadow }}
+            className="relative aspect-square w-full shrink-0"
+            style={{
+              boxShadow: shadowSpec.cssBoxShadow,
+              borderRadius: `${coverRadiusPct}%`,
+              backgroundColor: imgSrc ? "transparent" : "#ECE8DF",
+            }}
           >
-            <div className="h-full w-full overflow-hidden">
+            <div
+              className="h-full w-full overflow-hidden"
+              style={{ borderRadius: `${coverRadiusPct}%` }}
+            >
               {imgSrc ? (
                 <img
                   src={imgSrc}
@@ -1014,8 +1682,12 @@ export const VinylCard: React.FC<VinylCardProps> = ({
           style={{ fontFamily: getModuleFont("title") }}
         >
           <h2
-            className="text-[15px] leading-[17.5px] font-bold tracking-[-0.02em] break-words"
-            style={{ color: stock.inkHex }}
+            className="font-bold tracking-[-0.02em] break-words"
+            style={{
+              color: stock.inkHex,
+              fontSize: `${15 * titleScale}px`,
+              lineHeight: `${17.5 * titleScale}px`,
+            }}
           >
             {card.title.trim() || "Untitled Album"}
           </h2>
@@ -1029,10 +1701,16 @@ export const VinylCard: React.FC<VinylCardProps> = ({
         <div className="flex shrink-0 items-center justify-between py-[3px]">
           <div
             {...personnelProps}
-            className={`min-w-0 flex-1 pr-[8px] text-[8.5px] leading-[11.5px] font-medium break-words self-center ${
-              personnelProps.className ?? ""
-            }`}
-            style={{ color: stock.inkHex, fontFamily: getModuleFont("personnel") }}
+            className={`min-w-0 shrink-0 font-medium break-words self-center ${
+              hasRightColumn ? "pr-[8px]" : ""
+            } ${personnelProps.className ?? ""}`}
+            style={{
+              width: hasRightColumn ? `${metaCols.leftPct}%` : "100%",
+              color: stock.inkHex,
+              fontFamily: getModuleFont("personnel"),
+              fontSize: `${8.5 * personnelScale}px`,
+              lineHeight: `${11.5 * personnelScale}px`,
+            }}
           >
             <div className="whitespace-pre-line break-words">
               {card.personnel.trim() || "—"}
@@ -1047,15 +1725,21 @@ export const VinylCard: React.FC<VinylCardProps> = ({
               />
               <div
                 {...editionMetaProps}
-                className={`min-w-0 flex-1 pl-[8px] flex flex-col justify-center text-right text-[8px] leading-[10.5px] font-medium tabular-nums self-center ${
+                className={`min-w-0 shrink-0 pl-[8px] flex flex-col justify-center text-right font-medium tabular-nums self-center ${
                   editionMetaProps.className ?? ""
                 }`}
-                style={{ color: stock.inkHex, fontFamily: getModuleFont("editionMeta") }}
+                style={{
+                  width: `calc(${metaCols.rightPct}% - 1px)`,
+                  color: stock.inkHex,
+                  fontFamily: getModuleFont("editionMeta"),
+                  fontSize: `${8 * editionMetaScale}px`,
+                  lineHeight: `${10.5 * editionMetaScale}px`,
+                }}
               >
                 {hasOriginalMeta && (
-                  <div className="flex items-center justify-end gap-[3px] text-right whitespace-nowrap overflow-hidden">
+                  <div className="flex items-start justify-end gap-[3px] text-right">
                     <span
-                      className="inline-flex items-center justify-center rounded-full shrink-0"
+                      className="mt-[0.5px] inline-flex items-center justify-center rounded-full shrink-0"
                       style={{
                         width: "10px",
                         height: "10px",
@@ -1069,14 +1753,16 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                     >
                       首
                     </span>
-                    <span className="truncate">{originalParts.join(" / ")}</span>
+                    <span className="min-w-0 whitespace-normal break-words">
+                      {originalParts.join(" / ")}
+                    </span>
                   </div>
                 )}
 
                 {hasReissueMeta && (
-                  <div className="mt-[1.5px] flex items-center justify-end gap-[3px] text-right whitespace-nowrap overflow-hidden">
+                  <div className="mt-[1.5px] flex items-start justify-end gap-[3px] text-right">
                     <span
-                      className="inline-flex items-center justify-center rounded-full shrink-0"
+                      className="mt-[0.5px] inline-flex items-center justify-center rounded-full shrink-0"
                       style={{
                         width: "10px",
                         height: "10px",
@@ -1090,12 +1776,14 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                     >
                       再
                     </span>
-                    <span className="truncate">{reissueParts.join(" / ")}</span>
+                    <span className="min-w-0 whitespace-normal break-words">
+                      {reissueParts.join(" / ")}
+                    </span>
                   </div>
                 )}
 
                 {card.catalogNumber.trim() && (
-                  <div className="mt-[1.5px] tracking-[0.01em] tabular-nums truncate">
+                  <div className="mt-[1.5px] tracking-[0.01em] tabular-nums whitespace-normal break-words">
                     {card.catalogNumber.trim()}
                   </div>
                 )}
@@ -1110,31 +1798,35 @@ export const VinylCard: React.FC<VinylCardProps> = ({
         />
 
         <div className="flex-1 overflow-hidden">
-          <Reorder.Group
-            axis="y"
-            values={cdModules}
-            onReorder={(next) =>
-              onChange?.((prev) => ({
-                ...prev,
-                cdModuleOrder: next,
-                updatedAt: Date.now(),
-              }))
-            }
-            className="flex flex-col space-y-0"
-          >
-            {cdModules.map((modId) => (
-              <Reorder.Item
-                key={modId}
-                value={modId}
-                whileHover={{ scale: 1.005 }}
-                whileTap={{ scale: 0.985, backgroundColor: "rgba(0,0,0,0.03)" }}
-                transition={{ type: "spring", stiffness: 400, damping: 30 }}
-                className="cursor-grab active:cursor-grabbing rounded p-0.5 transition-colors"
-              >
-                {renderCdModuleBlock(modId)}
-              </Reorder.Item>
-            ))}
-          </Reorder.Group>
+          {canReorderCdModules ? (
+            <Reorder.Group
+              axis="y"
+              values={visibleCdModules}
+              onReorder={handleVisibleReorder}
+              className="flex flex-col space-y-0"
+            >
+              {visibleCdModules.map((modId, idx) => (
+                <Reorder.Item
+                  key={modId}
+                  value={modId}
+                  whileHover={{ scale: 1.005 }}
+                  whileTap={{ scale: 0.985, backgroundColor: "rgba(0,0,0,0.03)" }}
+                  transition={{ type: "spring", stiffness: 400, damping: 30 }}
+                  className="cursor-grab active:cursor-grabbing rounded transition-colors"
+                >
+                  {renderCdModuleBlock(modId, idx < visibleCdModules.length - 1)}
+                </Reorder.Item>
+              ))}
+            </Reorder.Group>
+          ) : (
+            <div className="flex flex-col space-y-0">
+              {visibleCdModules.map((modId, idx) => (
+                <div key={modId}>
+                  {renderCdModuleBlock(modId, idx < visibleCdModules.length - 1)}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     );
@@ -1149,17 +1841,21 @@ export const VinylCard: React.FC<VinylCardProps> = ({
       }`}
       style={cardStyle}
     >
-      {card.showCropMarks && (
+      {(card.showCropMarks || (isUnfoldedWithFlap && dims.isTrifold)) && (
         <div className="pointer-events-none absolute -inset-2.5 z-10">
-          <span className="absolute top-0 left-2.5 h-2.5 w-px bg-neutral-500" />
-          <span className="absolute top-2.5 left-0 h-px w-2.5 bg-neutral-500" />
-          <span className="absolute top-0 right-2.5 h-2.5 w-px bg-neutral-500" />
-          <span className="absolute top-2.5 right-0 h-px w-2.5 bg-neutral-500" />
-          <span className="absolute bottom-0 left-2.5 h-2.5 w-px bg-neutral-500" />
-          <span className="absolute bottom-2.5 left-0 h-px w-2.5 bg-neutral-500" />
-          <span className="absolute bottom-0 right-2.5 h-2.5 w-px bg-neutral-500" />
-          <span className="absolute bottom-2.5 right-0 h-px w-2.5 bg-neutral-500" />
-          {isCd && isUnfoldedWithFlap && dims.isTrifold && (
+          {card.showCropMarks && (
+            <>
+              <span className="absolute top-0 left-2.5 h-2.5 w-px bg-neutral-500" />
+              <span className="absolute top-2.5 left-0 h-px w-2.5 bg-neutral-500" />
+              <span className="absolute top-0 right-2.5 h-2.5 w-px bg-neutral-500" />
+              <span className="absolute top-2.5 right-0 h-px w-2.5 bg-neutral-500" />
+              <span className="absolute bottom-0 left-2.5 h-2.5 w-px bg-neutral-500" />
+              <span className="absolute bottom-2.5 left-0 h-px w-2.5 bg-neutral-500" />
+              <span className="absolute bottom-0 right-2.5 h-2.5 w-px bg-neutral-500" />
+              <span className="absolute bottom-2.5 right-0 h-px w-2.5 bg-neutral-500" />
+            </>
+          )}
+          {isUnfoldedWithFlap && dims.isTrifold && (
             <>
               <span
                 className="absolute left-0 h-px w-2 bg-neutral-500"
@@ -1186,7 +1882,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
         {isCd ? (
           <>
             {viewMode === "back" && renderCdBackSquareInner()}
-            {viewMode === "spine" && renderCdSpineInner()}
+            {viewMode === "spine" && renderSpineInner(true)}
             {viewMode === "front" && renderCdFrontInner()}
 
             {viewMode === "unfolded" && (
@@ -1194,9 +1890,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                 {showFlap && (
                   <div className="rotate-180">{renderCdBackSquareInner()}</div>
                 )}
-                {showFlap && dims.isTrifold && (
-                  <div className="rotate-180">{renderCdSpineInner()}</div>
-                )}
+                {showFlap && dims.isTrifold && renderSpineInner(true)}
                 {renderCdFrontInner()}
               </div>
             )}
@@ -1204,6 +1898,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
         ) : (
           <>
             {viewMode === "back" && renderBackSquareInner()}
+            {viewMode === "spine" && renderSpineInner(false)}
             {viewMode === "front" && renderFrontBodyInner()}
 
             {viewMode === "unfolded" && (
@@ -1211,6 +1906,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                 {showFlap && (
                   <div className="rotate-180">{renderBackSquareInner()}</div>
                 )}
+                {showFlap && dims.isTrifold && renderSpineInner(false)}
                 {renderFrontBodyInner()}
               </div>
             )}
