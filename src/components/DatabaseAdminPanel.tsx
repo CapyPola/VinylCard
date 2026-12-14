@@ -398,10 +398,15 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
     try {
       const res = await optimizeDatabase();
       const savedBytes = Math.max(0, res.beforeBytes - res.afterBytes);
-      showToast(
-        "success",
-        `优化完成：提取 ${res.extractedImages} 张内嵌图片，体积从 ${formatBytes(res.beforeBytes)} 降至 ${formatBytes(res.afterBytes)}（释放 ${formatBytes(savedBytes)}）`
+      const migratedCount = res.migratedToCos ?? 0;
+      const parts = [`提取 ${res.extractedImages} 张内嵌图片`];
+      if (migratedCount > 0) {
+        parts.push(`迁移 ${migratedCount} 张本地图片至 COS`);
+      }
+      parts.push(
+        `体积从 ${formatBytes(res.beforeBytes)} 降至 ${formatBytes(res.afterBytes)}（释放 ${formatBytes(savedBytes)}）`
       );
+      showToast("success", `优化完成：${parts.join("，")}`);
       await loadMetaAndRows();
     } catch (err) {
       showToast("error", err instanceof Error ? err.message : "数据库优化失败");
@@ -822,13 +827,15 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
         <div className="rounded-2xl border border-black/[0.06] bg-black/[0.025] px-3.5 py-3 dark:border-white/[0.08] dark:bg-white/[0.04]">
           <div className="flex items-center gap-1.5 text-[11px] text-[#6E6E73] dark:text-[#98989D]">
             <HardDrive className="h-3.5 w-3.5" />
-            <span>图片目录占用</span>
+            <span>{meta?.cosEnabled ? "媒体外置存储 (COS)" : "图片目录占用"}</span>
           </div>
           <div className="mt-1 text-base font-bold text-[#1D1D1F] tabular-nums dark:text-[#F5F5F7]">
-            {formatBytes(meta?.uploadSizeBytes ?? 0)}
+            {meta?.cosEnabled ? "已接入腾讯云 COS" : formatBytes(meta?.uploadSizeBytes ?? 0)}
           </div>
-          <div className="text-[10px] text-[#86868B] tabular-nums dark:text-[#8E8E93]">
-            共 {meta?.uploadFileCount ?? 0} 个本地文件
+          <div className="truncate text-[10px] text-[#86868B] tabular-nums dark:text-[#8E8E93]">
+            {meta?.cosEnabled
+              ? `本地残留 ${meta?.uploadFileCount ?? 0} 个 · ${meta.cosPublicDomain || "默认源站"}`
+              : `共 ${meta?.uploadFileCount ?? 0} 个本地文件`}
           </div>
         </div>
         <div className="rounded-2xl border border-black/[0.06] bg-black/[0.025] px-3.5 py-3 dark:border-white/[0.08] dark:bg-white/[0.04]">

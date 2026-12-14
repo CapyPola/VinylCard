@@ -8,12 +8,15 @@ import type {
   UserProfile,
   UserTitleTier,
 } from "../types/user";
+import { registerCosPublicDomain } from "../components/VinylCard";
 
 export interface DbStatusResponse {
   ok: boolean;
   engine: "sqlite";
   adminInitialized: boolean;
   envAdminPasswordSet: boolean;
+  cosEnabled?: boolean;
+  cosPublicDomain?: string;
   authenticated: boolean;
   user: UserProfile | null;
 }
@@ -69,6 +72,8 @@ export interface AdminDbMetaResponse {
   dbSizeBytes: number;
   uploadSizeBytes: number;
   uploadFileCount: number;
+  cosEnabled?: boolean;
+  cosPublicDomain?: string;
   tables: AdminTableMeta[];
 }
 
@@ -125,8 +130,12 @@ async function dbFetch<T>(
   return payload as T;
 }
 
-export function fetchDbStatus(): Promise<DbStatusResponse> {
-  return dbFetch<DbStatusResponse>("/api/db/status");
+export async function fetchDbStatus(): Promise<DbStatusResponse> {
+  const res = await dbFetch<DbStatusResponse>("/api/db/status");
+  if (res.cosPublicDomain) {
+    registerCosPublicDomain(res.cosPublicDomain);
+  }
+  return res;
 }
 
 export function fetchCurrentDbUser(): Promise<{ ok: boolean; user: UserProfile | null }> {
@@ -317,8 +326,12 @@ export function deleteNotificationDb(id: string): Promise<{ ok: boolean }> {
   });
 }
 
-export function fetchAdminDbMeta(): Promise<AdminDbMetaResponse> {
-  return dbFetch<AdminDbMetaResponse>("/api/admin/db/meta");
+export async function fetchAdminDbMeta(): Promise<AdminDbMetaResponse> {
+  const res = await dbFetch<AdminDbMetaResponse>("/api/admin/db/meta");
+  if (res.cosPublicDomain) {
+    registerCosPublicDomain(res.cosPublicDomain);
+  }
+  return res;
 }
 
 export function fetchAdminTableRows(params: {
@@ -382,6 +395,7 @@ export function optimizeDatabase(): Promise<{
   beforeBytes: number;
   afterBytes: number;
   extractedImages: number;
+  migratedToCos?: number;
 }> {
   return dbFetch("/api/admin/db/optimize", {
     method: "POST",

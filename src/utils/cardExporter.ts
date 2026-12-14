@@ -54,11 +54,22 @@ function setCtxLetterSpacing(ctx: CanvasRenderingContext2D, px: number) {
 function loadImage(src: string): Promise<HTMLImageElement | null> {
   if (!src) return Promise.resolve(null);
   return new Promise((resolve) => {
-    const img = new Image();
-    img.crossOrigin = "anonymous";
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
-    img.src = src;
+    let triedProxy = false;
+    const attempt = (targetSrc: string) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => resolve(img);
+      img.onerror = () => {
+        if (!triedProxy && /^https?:\/\//i.test(targetSrc)) {
+          triedProxy = true;
+          attempt(`/api/image-proxy?url=${encodeURIComponent(targetSrc)}`);
+          return;
+        }
+        resolve(null);
+      };
+      img.src = targetSrc;
+    };
+    attempt(src);
   });
 }
 

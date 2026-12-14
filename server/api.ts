@@ -16,6 +16,12 @@ import {
   verifyPassword,
   type UploadCategory,
 } from "./db.ts";
+import {
+  deleteObjectFromCos,
+  getCosPublicBaseUrl,
+  isCosConfigured,
+  uploadBufferToCos,
+} from "./cos.ts";
 
 const SESSION_COOKIE_NAME = "vc_session";
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
@@ -93,11 +99,19 @@ async function verifyEmailDomainDeliverable(
   return { ok: false, error: "该邮箱域名无法接收邮件，请填写真实有效的邮箱" };
 }
 
-function persistDataUrlToDisk(
+const EXT_TO_MIME: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  gif: "image/gif",
+};
+
+async function persistDataUrlMedia(
   category: UploadCategory,
   dataUrl: string,
   uploadedBy: string
-): { url: string; extracted: boolean } | null {
+): Promise<{ url: string; extracted: boolean } | null> {
   if (!dataUrl || !dataUrl.startsWith("data:image/")) return null;
   const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,([A-Za-z0-9+/=\s]+)$/);
   if (!match) return null;
@@ -111,6 +125,34 @@ function persistDataUrlToDisk(
   const hash = crypto.createHash("sha256").update(buffer).digest("hex").slice(0, 20);
   const id = `media-${category}-${hash}`;
   const filename = `${id}.${ext}`;
+  const db = getDb();
+
+  const existingRow = db
+    .prepare("SELECT public_url FROM media_files WHERE id = ?")
+    .get(id) as { public_url: string } | undefined;
+
+  if (isCosConfigured()) {
+    if (existingRow?.public_url && /^https?:\/\//i.test(existingRow.public_url)) {
+      return { url: existingRow.public_url, extracted: false };
+    }
+    try {
+      const uploaded = await uploadBufferToCos({
+        category,
+        filename,
+        buffer,
+        mimeType: mime,
+      });
+      db.prepare(
+        `INSERT INTO media_files (id, category, filename, public_url, mime_type, size_bytes, uploaded_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET public_url = excluded.public_url`
+      ).run(id, category, filename, uploaded.url, mime, buffer.length, uploadedBy, Date.now());
+      return { url: uploaded.url, extracted: true };
+    } catch (err) {
+      console.error("[COS] Upload failed in persistDataUrlMedia, falling back to local disk:", err);
+    }
+  }
+
   const destPath = resolveSafeUploadPath(category, filename);
   if (!destPath) return null;
   const publicUrl = `/uploads/${category}/${filename}`;
@@ -119,51 +161,124 @@ function persistDataUrlToDisk(
   if (!fs.existsSync(destPath)) {
     fs.mkdirSync(path.dirname(destPath), { recursive: true });
     fs.writeFileSync(destPath, buffer);
-    getDb()
-      .prepare(
-        `INSERT OR IGNORE INTO media_files (id, category, filename, public_url, mime_type, size_bytes, uploaded_by, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(id, category, filename, publicUrl, mime, buffer.length, uploadedBy, Date.now());
+    db.prepare(
+      `INSERT OR IGNORE INTO media_files (id, category, filename, public_url, mime_type, size_bytes, uploaded_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(id, category, filename, publicUrl, mime, buffer.length, uploadedBy, Date.now());
     extracted = true;
   }
   return { url: publicUrl, extracted };
 }
 
-function externalizeCardDataUrls(
+async function migrateLocalUploadUrlToCos(
+  localUrl: string,
+  uploadedBy: string,
+  localToCosCache?: Map<string, string>
+): Promise<string | null> {
+  if (!isCosConfigured()) return null;
+  const trimmed = (localUrl || "").trim();
+  const match = trimmed.match(/^\/uploads\/(covers|more-albums|avatars)\/([a-zA-Z0-9._-]+)$/);
+  if (!match) return null;
+
+  const cached = localToCosCache?.get(trimmed);
+  if (cached) return cached;
+
+  const category = match[1] as UploadCategory;
+  const filename = match[2];
+  const localPath = resolveSafeUploadPath(category, filename);
+  if (!localPath || !fs.existsSync(localPath)) return null;
+
+  const ext = path.extname(filename).replace(/^\./, "").toLowerCase();
+  const mime = EXT_TO_MIME[ext] || "image/jpeg";
+  const buffer = fs.readFileSync(localPath);
+  if (buffer.length === 0) return null;
+
+  try {
+    const uploaded = await uploadBufferToCos({
+      category,
+      filename,
+      buffer,
+      mimeType: mime,
+    });
+    const db = getDb();
+    const updated = db
+      .prepare("UPDATE media_files SET public_url = ? WHERE public_url = ?")
+      .run(uploaded.url, trimmed);
+    if (Number(updated.changes) === 0) {
+      const id = path.basename(filename, path.extname(filename)) || `media-${category}-${Date.now()}`;
+      db.prepare(
+        `INSERT OR IGNORE INTO media_files (id, category, filename, public_url, mime_type, size_bytes, uploaded_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(id, category, filename, uploaded.url, mime, buffer.length, uploadedBy, Date.now());
+    }
+    localToCosCache?.set(trimmed, uploaded.url);
+    return uploaded.url;
+  } catch (err) {
+    console.warn(`[COS] Failed to migrate ${trimmed}:`, err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
+async function externalizeCardDataUrls(
   card: Record<string, unknown>,
-  uploadedBy: string
-): { card: Record<string, unknown>; extractedCount: number; changed: boolean } {
+  uploadedBy: string,
+  options?: { migrateLocalUploadsToCos?: boolean; localToCosCache?: Map<string, string> }
+): Promise<{
+  card: Record<string, unknown>;
+  extractedCount: number;
+  migratedCount: number;
+  changed: boolean;
+}> {
   const next: Record<string, unknown> = { ...card };
   let extractedCount = 0;
+  let migratedCount = 0;
   let changed = false;
 
-  const replaceSingle = (val: unknown, category: UploadCategory): unknown => {
-    if (typeof val === "string" && val.startsWith("data:image/")) {
-      const saved = persistDataUrlToDisk(category, val, uploadedBy);
-      if (saved) {
-        changed = true;
-        if (saved.extracted) extractedCount += 1;
-        return saved.url;
+  const replaceSingle = async (val: unknown, category: UploadCategory): Promise<unknown> => {
+    if (typeof val === "string") {
+      if (val.startsWith("data:image/")) {
+        const saved = await persistDataUrlMedia(category, val, uploadedBy);
+        if (saved) {
+          changed = true;
+          if (saved.extracted) extractedCount += 1;
+          return saved.url;
+        }
+      } else if (options?.migrateLocalUploadsToCos && val.startsWith("/uploads/")) {
+        const cosUrl = await migrateLocalUploadUrlToCos(
+          val,
+          uploadedBy,
+          options.localToCosCache
+        );
+        if (cosUrl) {
+          changed = true;
+          migratedCount += 1;
+          return cosUrl;
+        }
       }
     }
     return val;
   };
 
   if ("coverUrl" in next) {
-    next.coverUrl = replaceSingle(next.coverUrl, "covers");
+    next.coverUrl = await replaceSingle(next.coverUrl, "covers");
   }
   if (Array.isArray(next.allImages)) {
-    next.allImages = next.allImages.map((item) => replaceSingle(item, "covers"));
+    next.allImages = await Promise.all(
+      next.allImages.map((item) => replaceSingle(item, "covers"))
+    );
   }
   if (Array.isArray(next.cdMoreAlbums)) {
-    next.cdMoreAlbums = next.cdMoreAlbums.map((item) => replaceSingle(item, "more-albums"));
+    next.cdMoreAlbums = await Promise.all(
+      next.cdMoreAlbums.map((item) => replaceSingle(item, "more-albums"))
+    );
   }
   if (Array.isArray(next.lpMoreAlbums)) {
-    next.lpMoreAlbums = next.lpMoreAlbums.map((item) => replaceSingle(item, "more-albums"));
+    next.lpMoreAlbums = await Promise.all(
+      next.lpMoreAlbums.map((item) => replaceSingle(item, "more-albums"))
+    );
   }
 
-  return { card: next, extractedCount, changed };
+  return { card: next, extractedCount, migratedCount, changed };
 }
 
 function mapCommunityCardRow(r: Record<string, unknown>) {
@@ -750,6 +865,8 @@ export function registerDatabaseApi(app: Express): void {
       engine: "sqlite",
       adminInitialized: hasAnyAdminAccount() || envAdminPasswordSet,
       envAdminPasswordSet,
+      cosEnabled: isCosConfigured(),
+      cosPublicDomain: getCosPublicBaseUrl(),
       authenticated: Boolean(req.authUser),
       user: req.authUser ?? null,
     });
@@ -1194,7 +1311,7 @@ export function registerDatabaseApi(app: Express): void {
     const nextEmail = emailRaw ?? current.email;
     let nextAvatarUrl = avatarUrl ?? current.avatar_url;
     if (typeof nextAvatarUrl === "string" && nextAvatarUrl.startsWith("data:image/")) {
-      const savedAvatar = persistDataUrlToDisk("avatars", nextAvatarUrl, userId);
+      const savedAvatar = await persistDataUrlMedia("avatars", nextAvatarUrl, userId);
       if (savedAvatar) nextAvatarUrl = savedAvatar.url;
     }
     try {
@@ -1270,8 +1387,8 @@ export function registerDatabaseApi(app: Express): void {
     res.json({ ok: true });
   });
 
-  // ---------------- Media Upload API (Local Disk, Ready for COS Migration) ----------------
-  app.post("/api/db/media/upload", requireAuth, (req: AuthRequest, res: Response) => {
+  // ---------------- Media Upload API (Tencent Cloud COS when configured, local disk fallback) ----------------
+  app.post("/api/db/media/upload", requireAuth, async (req: AuthRequest, res: Response) => {
     const categoryRaw = String(req.body?.category || "");
     if (!UPLOAD_CATEGORIES.includes(categoryRaw as UploadCategory)) {
       res.status(400).json({ error: "无效的上传分类" });
@@ -1317,15 +1434,35 @@ export function registerDatabaseApi(app: Express): void {
 
     const id = `media-${Date.now()}-${crypto.randomBytes(6).toString("hex")}`;
     const filename = `${id}.${ext}`;
-    const destPath = resolveSafeUploadPath(category, filename);
-    if (!destPath) {
-      res.status(400).json({ error: "非法文件路径" });
-      return;
-    }
+    let publicUrl = `/uploads/${category}/${filename}`;
+    let storage: "cos" | "local" = "local";
 
-    fs.mkdirSync(path.dirname(destPath), { recursive: true });
-    fs.writeFileSync(destPath, buffer);
-    const publicUrl = `/uploads/${category}/${filename}`;
+    if (isCosConfigured()) {
+      try {
+        const uploaded = await uploadBufferToCos({
+          category,
+          filename,
+          buffer,
+          mimeType: mime,
+        });
+        publicUrl = uploaded.url;
+        storage = "cos";
+      } catch (err) {
+        console.error("[COS] /api/db/media/upload failed:", err);
+        res.status(502).json({
+          error: "上传图片到腾讯云 COS 失败，请检查 COS 密钥、存储桶与地域配置",
+        });
+        return;
+      }
+    } else {
+      const destPath = resolveSafeUploadPath(category, filename);
+      if (!destPath) {
+        res.status(400).json({ error: "非法文件路径" });
+        return;
+      }
+      fs.mkdirSync(path.dirname(destPath), { recursive: true });
+      fs.writeFileSync(destPath, buffer);
+    }
 
     getDb()
       .prepare(
@@ -1338,6 +1475,7 @@ export function registerDatabaseApi(app: Express): void {
       ok: true,
       id,
       url: publicUrl,
+      storage,
       sizeBytes: buffer.length,
       mimeType: mime,
     });
@@ -1427,7 +1565,7 @@ export function registerDatabaseApi(app: Express): void {
     res.json({ ok: true, entries: rows.map(mapCommunityCardRow) });
   });
 
-  app.post("/api/db/community/cards", requireAuth, (req: AuthRequest, res: Response) => {
+  app.post("/api/db/community/cards", requireAuth, async (req: AuthRequest, res: Response) => {
     const db = getDb();
     const rawCard = req.body?.card;
     if (!rawCard || typeof rawCard !== "object") {
@@ -1435,7 +1573,7 @@ export function registerDatabaseApi(app: Express): void {
       return;
     }
     const sanitizedCard = sanitizeCardForCommunityServer(rawCard as Record<string, unknown>);
-    const { card: cleanCard } = externalizeCardDataUrls(sanitizedCard, req.authUser!.id);
+    const { card: cleanCard } = await externalizeCardDataUrls(sanitizedCard, req.authUser!.id);
     const catalogNumber = String(cleanCard.catalogNumber || "").trim();
     const normCat = catalogNumber.replace(/\s+/g, "").toUpperCase();
     const now = Date.now();
@@ -1807,7 +1945,7 @@ export function registerDatabaseApi(app: Express): void {
     });
   });
 
-  app.post("/api/db/library/cards", requireAuth, (req: AuthRequest, res: Response) => {
+  app.post("/api/db/library/cards", requireAuth, async (req: AuthRequest, res: Response) => {
     const db = getDb();
     const userId = req.authUser!.id;
     const rawCard = req.body?.card as Record<string, unknown> | undefined;
@@ -1828,7 +1966,7 @@ export function registerDatabaseApi(app: Express): void {
       res.status(403).json({ error: "无权修改他人的个人卡片" });
       return;
     }
-    const { card: cleanCard } = externalizeCardDataUrls(rawCard, userId);
+    const { card: cleanCard } = await externalizeCardDataUrls(rawCard, userId);
     const now = Number(cleanCard.updatedAt) || Date.now();
     const title = String(cleanCard.title || "").trim();
     const artist = String(cleanCard.personnel || "").trim();
@@ -1852,7 +1990,7 @@ export function registerDatabaseApi(app: Express): void {
     res.json({ ok: true, id: cardId, updatedAt: now });
   });
 
-  app.post("/api/db/library/cards/batch", requireAuth, (req: AuthRequest, res: Response) => {
+  app.post("/api/db/library/cards/batch", requireAuth, async (req: AuthRequest, res: Response) => {
     const db = getDb();
     const userId = req.authUser!.id;
     const cards = Array.isArray(req.body?.cards)
@@ -1880,7 +2018,7 @@ export function registerDatabaseApi(app: Express): void {
       if (!rawCard || typeof rawCard !== "object") continue;
       const cardId = String(rawCard.id || "").trim();
       if (!cardId) continue;
-      const { card: cleanCard } = externalizeCardDataUrls(rawCard, userId);
+      const { card: cleanCard } = await externalizeCardDataUrls(rawCard, userId);
       const now = Number(cleanCard.updatedAt) || Date.now();
       stmt.run(
         cardId,
@@ -1974,6 +2112,8 @@ export function registerDatabaseApi(app: Express): void {
       dbSizeBytes: stats.dbSizeBytes,
       uploadSizeBytes: stats.uploadSizeBytes,
       uploadFileCount: stats.uploadFileCount,
+      cosEnabled: isCosConfigured(),
+      cosPublicDomain: getCosPublicBaseUrl(),
       tables,
     });
   });
@@ -2213,7 +2353,7 @@ export function registerDatabaseApi(app: Express): void {
     }
   });
 
-  app.delete("/api/admin/db/tables/:table", requireAdmin, (req: AuthRequest, res: Response) => {
+  app.delete("/api/admin/db/tables/:table", requireAdmin, async (req: AuthRequest, res: Response) => {
     const tableName = String(req.params.table || "");
     const schema = ADMIN_TABLE_SCHEMAS[tableName];
     if (!schema || !schema.allowDelete) {
@@ -2245,11 +2385,13 @@ export function registerDatabaseApi(app: Express): void {
       return;
     }
 
-    let mediaToRemove: { category: string; filename: string } | undefined;
+    let mediaToRemove: { category: string; filename: string; public_url: string } | undefined;
     if (tableName === "media_files") {
       mediaToRemove = db
-        .prepare("SELECT category, filename FROM media_files WHERE id = ?")
-        .get(String(pkValues.id)) as { category: string; filename: string } | undefined;
+        .prepare("SELECT category, filename, public_url FROM media_files WHERE id = ?")
+        .get(String(pkValues.id)) as
+        | { category: string; filename: string; public_url: string }
+        | undefined;
     }
 
     try {
@@ -2265,6 +2407,9 @@ export function registerDatabaseApi(app: Express): void {
         );
         if (safePath && fs.existsSync(safePath)) {
           fs.unlinkSync(safePath);
+        }
+        if (isCosConfigured() && mediaToRemove.public_url) {
+          await deleteObjectFromCos(mediaToRemove.public_url);
         }
       }
       res.json({ ok: true, changes: Number(result.changes) });
@@ -2288,32 +2433,54 @@ export function registerDatabaseApi(app: Express): void {
     res.json({ ok: true, removed: Number(result.changes) });
   });
 
-  app.post("/api/admin/db/optimize", requireAdmin, (_req: AuthRequest, res: Response) => {
+  app.post("/api/admin/db/optimize", requireAdmin, async (_req: AuthRequest, res: Response) => {
     try {
       const db = getDb();
       const beforeBytes = getDbStats().dbSizeBytes;
       let extractedImages = 0;
+      let migratedToCos = 0;
+      const cosActive = isCosConfigured();
+      const localToCosCache = new Map<string, string>();
 
-      // 1. Externalize legacy Base64 avatars
+      // 1. Externalize legacy Base64 avatars & migrate local /uploads avatars to COS
       const userRows = db
-        .prepare("SELECT id, avatar_url FROM users WHERE avatar_url LIKE 'data:image/%'")
+        .prepare(
+          cosActive
+            ? "SELECT id, avatar_url FROM users WHERE avatar_url LIKE 'data:image/%' OR avatar_url LIKE '/uploads/%'"
+            : "SELECT id, avatar_url FROM users WHERE avatar_url LIKE 'data:image/%'"
+        )
         .all() as Array<{ id: string; avatar_url: string }>;
       for (const u of userRows) {
-        const saved = persistDataUrlToDisk("avatars", u.avatar_url, u.id);
-        if (saved) {
-          db.prepare("UPDATE users SET avatar_url = ? WHERE id = ?").run(saved.url, u.id);
-          if (saved.extracted) extractedImages += 1;
+        if (u.avatar_url.startsWith("data:image/")) {
+          const saved = await persistDataUrlMedia("avatars", u.avatar_url, u.id);
+          if (saved) {
+            db.prepare("UPDATE users SET avatar_url = ? WHERE id = ?").run(saved.url, u.id);
+            if (saved.extracted) extractedImages += 1;
+          }
+        } else if (cosActive && u.avatar_url.startsWith("/uploads/")) {
+          const cosUrl = await migrateLocalUploadUrlToCos(u.avatar_url, u.id, localToCosCache);
+          if (cosUrl) {
+            db.prepare("UPDATE users SET avatar_url = ? WHERE id = ?").run(cosUrl, u.id);
+            migratedToCos += 1;
+          }
         }
       }
 
-      // 2. Externalize legacy Base64 images inside personal_cards
+      // 2. Externalize legacy Base64 & migrate local /uploads images inside personal_cards
       const personalRows = db
-        .prepare("SELECT id, user_id, card_json FROM personal_cards WHERE card_json LIKE '%data:image/%' OR cover_url LIKE 'data:image/%'")
+        .prepare(
+          cosActive
+            ? "SELECT id, user_id, card_json FROM personal_cards WHERE card_json LIKE '%data:image/%' OR cover_url LIKE 'data:image/%' OR card_json LIKE '%/uploads/%' OR cover_url LIKE '/uploads/%'"
+            : "SELECT id, user_id, card_json FROM personal_cards WHERE card_json LIKE '%data:image/%' OR cover_url LIKE 'data:image/%'"
+        )
         .all() as Array<{ id: string; user_id: string; card_json: string }>;
       for (const r of personalRows) {
         const parsed = safeJsonParse(r.card_json, null) as Record<string, unknown> | null;
         if (!parsed) continue;
-        const out = externalizeCardDataUrls(parsed, r.user_id);
+        const out = await externalizeCardDataUrls(parsed, r.user_id, {
+          migrateLocalUploadsToCos: cosActive,
+          localToCosCache,
+        });
         if (out.changed) {
           db.prepare("UPDATE personal_cards SET cover_url = ?, card_json = ? WHERE id = ?").run(
             String(out.card.coverUrl || "").trim(),
@@ -2321,17 +2488,25 @@ export function registerDatabaseApi(app: Express): void {
             r.id
           );
           extractedImages += out.extractedCount;
+          migratedToCos += out.migratedCount;
         }
       }
 
-      // 3. Externalize legacy Base64 images inside community_cards
+      // 3. Externalize legacy Base64 & migrate local /uploads images inside community_cards
       const commRows = db
-        .prepare("SELECT id, author_id, card_json FROM community_cards WHERE card_json LIKE '%data:image/%' OR cover_url LIKE 'data:image/%'")
+        .prepare(
+          cosActive
+            ? "SELECT id, author_id, card_json FROM community_cards WHERE card_json LIKE '%data:image/%' OR cover_url LIKE 'data:image/%' OR card_json LIKE '%/uploads/%' OR cover_url LIKE '/uploads/%'"
+            : "SELECT id, author_id, card_json FROM community_cards WHERE card_json LIKE '%data:image/%' OR cover_url LIKE 'data:image/%'"
+        )
         .all() as Array<{ id: string; author_id: string; card_json: string }>;
       for (const r of commRows) {
         const parsed = safeJsonParse(r.card_json, null) as Record<string, unknown> | null;
         if (!parsed) continue;
-        const out = externalizeCardDataUrls(parsed, r.author_id || "");
+        const out = await externalizeCardDataUrls(parsed, r.author_id || "", {
+          migrateLocalUploadsToCos: cosActive,
+          localToCosCache,
+        });
         if (out.changed) {
           db.prepare("UPDATE community_cards SET cover_url = ?, card_json = ? WHERE id = ?").run(
             String(out.card.coverUrl || "").trim(),
@@ -2339,27 +2514,52 @@ export function registerDatabaseApi(app: Express): void {
             r.id
           );
           extractedImages += out.extractedCount;
+          migratedToCos += out.migratedCount;
         }
       }
 
-      // 4. Externalize legacy Base64 images inside notifications.related_card_json
+      // 4. Externalize legacy Base64 & migrate local /uploads images inside notifications.related_card_json
       const notifRows = db
-        .prepare("SELECT id, recipient_user_id, related_card_json FROM notifications WHERE related_card_json LIKE '%data:image/%'")
+        .prepare(
+          cosActive
+            ? "SELECT id, recipient_user_id, related_card_json FROM notifications WHERE related_card_json LIKE '%data:image/%' OR related_card_json LIKE '%/uploads/%'"
+            : "SELECT id, recipient_user_id, related_card_json FROM notifications WHERE related_card_json LIKE '%data:image/%'"
+        )
         .all() as Array<{ id: string; recipient_user_id: string; related_card_json: string }>;
       for (const r of notifRows) {
         const parsed = safeJsonParse(r.related_card_json, null) as Record<string, unknown> | null;
         if (!parsed) continue;
-        const out = externalizeCardDataUrls(parsed, r.recipient_user_id || "");
+        const out = await externalizeCardDataUrls(parsed, r.recipient_user_id || "", {
+          migrateLocalUploadsToCos: cosActive,
+          localToCosCache,
+        });
         if (out.changed) {
           db.prepare("UPDATE notifications SET related_card_json = ? WHERE id = ?").run(
             JSON.stringify(out.card),
             r.id
           );
           extractedImages += out.extractedCount;
+          migratedToCos += out.migratedCount;
         }
       }
 
-      // 5. Reclaim WAL & freed SQLite pages
+      // 5. Clean up local files that were successfully migrated to COS
+      if (cosActive && localToCosCache.size > 0) {
+        for (const localUrl of localToCosCache.keys()) {
+          const m = localUrl.match(/^\/uploads\/(covers|more-albums|avatars)\/([a-zA-Z0-9._-]+)$/);
+          if (!m) continue;
+          const localPath = resolveSafeUploadPath(m[1], m[2]);
+          if (localPath && fs.existsSync(localPath)) {
+            try {
+              fs.unlinkSync(localPath);
+            } catch {
+              // ignore unlink error
+            }
+          }
+        }
+      }
+
+      // 6. Reclaim WAL & freed SQLite pages
       db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
       db.exec("VACUUM;");
       db.exec("PRAGMA wal_checkpoint(TRUNCATE);");
@@ -2370,6 +2570,7 @@ export function registerDatabaseApi(app: Express): void {
         beforeBytes,
         afterBytes,
         extractedImages,
+        migratedToCos,
       });
     } catch (err) {
       res.status(500).json({

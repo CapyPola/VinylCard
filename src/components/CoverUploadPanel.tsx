@@ -97,7 +97,9 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
       } else {
         setNotice({
           tone: "info",
-          text: `原图 ${formatBytes(processed.originalBytes)}（未超过 1.5 MB），已无损保留原图${uploadedUrl ? "并存入服务器" : ""}。`,
+          text: `原图 ${formatBytes(processed.originalBytes)}（未超过 1.5 MB），已无损保留原图${
+            uploadedUrl ? (/^https?:\/\//i.test(uploadedUrl) ? "并上传至云端存储" : "并存入服务器") : ""
+          }。`,
         });
       }
     } catch (err) {

@@ -50,6 +50,41 @@ interface VinylCardProps {
 
 export const DEFAULT_COVER_PLACEHOLDER_URL = "/assets/default-cover.svg";
 
+const cosPublicOrigins = new Set<string>();
+
+function addCosOrigin(raw?: string): void {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return;
+  try {
+    const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    cosPublicOrigins.add(new URL(normalized).origin.toLowerCase());
+  } catch {
+    // ignore invalid origin
+  }
+}
+
+addCosOrigin(
+  (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env
+    ?.VITE_COS_PUBLIC_DOMAIN
+);
+
+export function registerCosPublicDomain(domain?: string): void {
+  addCosOrigin(domain);
+}
+
+export function isDirectCosUrl(url: string): boolean {
+  if (!/^https?:\/\//i.test(url)) return false;
+  try {
+    const parsed = new URL(url);
+    const origin = parsed.origin.toLowerCase();
+    if (cosPublicOrigins.has(origin)) return true;
+    if (/\.cos\.[a-z0-9-]+\.myqcloud\.com$/i.test(parsed.hostname)) return true;
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 export function resolveDisplayCoverUrl(url: string): string {
   if (!url) return "";
   if (
@@ -57,6 +92,9 @@ export function resolveDisplayCoverUrl(url: string): string {
     url.startsWith("blob:") ||
     url.startsWith("/")
   ) {
+    return url;
+  }
+  if (isDirectCosUrl(url)) {
     return url;
   }
   return `/api/image-proxy?url=${encodeURIComponent(url)}`;
