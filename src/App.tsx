@@ -1,14 +1,16 @@
-import { startTransition, useEffect, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   BookmarkPlus,
   Check,
   Compass,
-  Disc,
   Disc3,
   Download,
   FilePlus2,
+  FolderPlus,
+  HelpCircle,
   Library,
+  Menu,
   MessageSquare,
   PenLine,
   Printer,
@@ -38,6 +40,7 @@ import {
   resolveShowSpineText,
   resolveSpineDisplayMode,
   resolveSpineTextColor,
+  stripCardForCommunity,
   type CardFontPresetId,
   type CardTextModuleId,
   type VinylCardData,
@@ -81,7 +84,6 @@ import {
   parseImportedArchiveJson,
 } from "./utils/cardArchiveFile";
 import { CustomCursor } from "./components/CustomCursor";
-import { FluidSegmentedControl } from "./components/FluidSegmentedControl";
 import { ZoomControlDock, type ZoomCameraPreset } from "./components/ZoomControlDock";
 import { TutorialModal } from "./components/TutorialModal";
 import { OnboardingTourOverlay } from "./components/OnboardingTourOverlay";
@@ -109,7 +111,28 @@ import {
   saveUserLibraryStore,
   type UserLibraryStoreState,
 } from "./utils/userLibraryStore";
-import { logoutCurrentUser, readCurrentUser } from "./utils/userSession";
+import {
+  addSupplementDb,
+  batchUpsertPersonalCardsDb,
+  deleteCommunityCardDb,
+  deleteNotificationDb,
+  deletePersonalCardDb,
+  deleteSupplementDb,
+  fetchCommunityBootstrap,
+  fetchCurrentDbUser,
+  fetchMyDbLibrary,
+  logoutDbAccount,
+  markAllNotificationsReadDb,
+  markNotificationReadDb,
+  reviewCommunityCardDb,
+  submitCommunityCardDb,
+  toggleFavoriteDb,
+  upsertPersonalCardDb,
+} from "./utils/dbApiClient";
+import {
+  logoutCurrentUser,
+  setPublicAuthorsCache,
+} from "./utils/userSession";
 
 const TUTORIAL_SEEN_KEY = "vinylcard_tutorial_seen_v1";
 
@@ -311,9 +334,8 @@ export default function App() {
   }, []);
 
   const [activeTab, setActiveTab] = useState<StudioTab>("edit");
-  const [currentUser, setCurrentUser] = useState<UserProfile | null>(() =>
-    readCurrentUser()
-  );
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authIntent, setAuthIntent] = useState<"account" | "stay" | "upload">("account");
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
@@ -321,6 +343,7 @@ export default function App() {
 
   const userLibHydratedRef = useRef(false);
   const userLibEditedBeforeHydrateRef = useRef(false);
+  const dbSyncedUserLibRef = useRef(false);
   const [userLibrary, setUserLibraryState] = useState<UserLibraryStoreState>(() =>
     readSyncUserLibraryStore()
   );
@@ -601,15 +624,36 @@ export default function App() {
   const [zoomScale, setZoomScale] = useState<number>(0.9);
   const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isDraggingZoom, setIsDraggingZoom] = useState(false);
+  const zoomScaleRef = useRef<number>(0.9);
+  const panOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{
+    startMidX: number;
+    startMidY: number;
+    startDist: number;
+    originX: number;
+    originY: number;
+    originScale: number;
+  } | null>(null);
   const zoomDragRef = useRef<{
     active: boolean;
+    pointerId: number;
     startX: number;
     startY: number;
     originX: number;
     originY: number;
     moved: boolean;
     startedOnCard: boolean;
+    hadPinch: boolean;
   } | null>(null);
+
+  useEffect(() => {
+    zoomScaleRef.current = zoomScale;
+  }, [zoomScale]);
+
+  useEffect(() => {
+    panOffsetRef.current = panOffset;
+  }, [panOffset]);
 
   const dims = getEffectiveCardDimensions(card);
   const displayCoverUrl = resolveDisplayCoverUrl(card.coverUrl);
@@ -678,12 +722,13 @@ export default function App() {
     const updateScale = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width < 40 || rect.height < 40) return;
-      const availW = Math.max(260, rect.width - 48);
-      const availH = Math.max(320, rect.height - 56);
+      const padX = rect.width < 640 ? 24 : 48;
+      const availW = Math.max(220, rect.width - padX);
+      const availH = Math.max(280, rect.height - 56);
       const scaleW = availW / totalStageWidthPx;
       const scaleH = availH / totalStageHeightPx;
       const next = Math.min(1, scaleW, scaleH);
-      setPreviewScale(Math.max(0.3, Number(next.toFixed(3))));
+      setPreviewScale(Math.max(0.28, Number(next.toFixed(3))));
     };
 
     updateScale();
@@ -700,30 +745,97 @@ export default function App() {
 
   useEffect(() => {
     if (!zoomOpen) return;
+    const clampZoomScale = (value: number) => Math.min(4.0, Math.max(0.22, value));
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setZoomOpen(false);
       }
     };
     const onPointerMove = (e: PointerEvent) => {
+      const pointers = activePointersRef.current;
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (pointers.size >= 2) {
+        const [p1, p2] = Array.from(pointers.values());
+        const midX = (p1.x + p2.x) / 2;
+        const midY = (p1.y + p2.y) / 2;
+        const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+        if (!pinchRef.current) {
+          pinchRef.current = {
+            startMidX: midX,
+            startMidY: midY,
+            startDist: Math.max(12, dist),
+            originX: panOffsetRef.current.x,
+            originY: panOffsetRef.current.y,
+            originScale: zoomScaleRef.current,
+          };
+          if (zoomDragRef.current) {
+            zoomDragRef.current.hadPinch = true;
+            zoomDragRef.current.moved = true;
+          }
+          return;
+        }
+        const pinch = pinchRef.current;
+        const nextScale = clampZoomScale(pinch.originScale * (dist / pinch.startDist));
+        const ratio = nextScale / pinch.originScale;
+        const centerX = window.innerWidth / 2;
+        const centerY = window.innerHeight / 2;
+        const nextPan = {
+          x: midX - centerX - (pinch.startMidX - centerX - pinch.originX) * ratio,
+          y: midY - centerY - (pinch.startMidY - centerY - pinch.originY) * ratio,
+        };
+        zoomScaleRef.current = nextScale;
+        panOffsetRef.current = nextPan;
+        setZoomScale(nextScale);
+        setPanOffset(nextPan);
+        return;
+      }
+
       const st = zoomDragRef.current;
-      if (!st || !st.active) return;
+      if (!st || !st.active || st.pointerId !== e.pointerId) return;
       const dx = e.clientX - st.startX;
       const dy = e.clientY - st.startY;
       if (!st.moved && Math.hypot(dx, dy) > 4) {
         st.moved = true;
       }
       if (st.moved) {
-        setPanOffset({ x: st.originX + dx, y: st.originY + dy });
+        const nextPan = { x: st.originX + dx, y: st.originY + dy };
+        panOffsetRef.current = nextPan;
+        setPanOffset(nextPan);
       }
     };
-    const onPointerUp = () => {
-      const st = zoomDragRef.current;
-      if (!st) return;
-      zoomDragRef.current = null;
-      setIsDraggingZoom(false);
-      if (!st.moved && !st.startedOnCard) {
-        setZoomOpen(false);
+    const onPointerUp = (e: PointerEvent) => {
+      const pointers = activePointersRef.current;
+      if (!pointers.has(e.pointerId)) return;
+      pointers.delete(e.pointerId);
+
+      if (pointers.size === 1) {
+        const [[remainId, remainPos]] = Array.from(pointers.entries());
+        pinchRef.current = null;
+        zoomDragRef.current = {
+          active: true,
+          pointerId: remainId,
+          startX: remainPos.x,
+          startY: remainPos.y,
+          originX: panOffsetRef.current.x,
+          originY: panOffsetRef.current.y,
+          moved: true,
+          startedOnCard: true,
+          hadPinch: true,
+        };
+        return;
+      }
+
+      if (pointers.size === 0) {
+        const st = zoomDragRef.current;
+        pinchRef.current = null;
+        zoomDragRef.current = null;
+        setIsDraggingZoom(false);
+        if (st && !st.moved && !st.hadPinch && !st.startedOnCard) {
+          setZoomOpen(false);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -736,7 +848,11 @@ export default function App() {
       if (zoomMode !== "2d") return;
       e.preventDefault();
       const factor = Math.exp(-e.deltaY * 0.0014);
-      setZoomScale((prev) => Math.min(4.0, Math.max(0.35, prev * factor)));
+      setZoomScale((prev) => {
+        const next = clampZoomScale(prev * factor);
+        zoomScaleRef.current = next;
+        return next;
+      });
     };
     overlayEl?.addEventListener("wheel", onWheelNative, { passive: false });
 
@@ -746,11 +862,32 @@ export default function App() {
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
       overlayEl?.removeEventListener("wheel", onWheelNative);
+      activePointersRef.current.clear();
+      pinchRef.current = null;
+      zoomDragRef.current = null;
     };
   }, [zoomOpen, zoomMode]);
 
   const openZoomModal = () => {
-    setZoomScale(0.85);
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const isNarrow = vw < 1024;
+    const availW = Math.max(220, vw - (isNarrow ? 24 : 88));
+    const availH = Math.max(240, vh - (isNarrow ? 196 : 168));
+    const zoomStageW = displayCardWidthPx * 2 + 32;
+    const zoomStageH = Math.max(
+      displayFrontHeightPx,
+      (dims.isTrifold ? displaySpineHeightPx + 20 : 0) + displayBackHeightPx
+    );
+    const fitScale = Math.min(availW / zoomStageW, availH / zoomStageH, isNarrow ? 0.95 : 0.92);
+    const initialScale = Math.max(0.22, Number(fitScale.toFixed(3)));
+    zoomScaleRef.current = initialScale;
+    panOffsetRef.current = { x: 0, y: 0 };
+    activePointersRef.current.clear();
+    pinchRef.current = null;
+    zoomDragRef.current = null;
+    setIsDraggingZoom(false);
+    setZoomScale(initialScale);
     setPanOffset({ x: 0, y: 0 });
     setZoomFoldDegrees(178);
     setZoomActivePreset("front-angle");
@@ -880,7 +1017,11 @@ export default function App() {
     loadUserLibraryStore()
       .then((cached) => {
         if (!active) return;
-        if (cached && !userLibEditedBeforeHydrateRef.current) {
+        if (
+          cached &&
+          !userLibEditedBeforeHydrateRef.current &&
+          !dbSyncedUserLibRef.current
+        ) {
           setUserLibraryState(cached);
         }
       })
@@ -893,6 +1034,120 @@ export default function App() {
       active = false;
     };
   }, []);
+
+  const syncCommunityFromDb = useCallback(async () => {
+    try {
+      const boot = await fetchCommunityBootstrap();
+      dbSyncedUserLibRef.current = true;
+      userLibEditedBeforeHydrateRef.current = true;
+      setPublicAuthorsCache(boot.publicAuthorsById || {});
+      setUserLibraryState((prev) => ({
+        ...prev,
+        communityUploads: Array.isArray(boot.communityUploads)
+          ? boot.communityUploads.map((e) => ({
+              ...e,
+              card: e.card ? normalizeCard(e.card) : e.card,
+            }))
+          : prev.communityUploads,
+        communitySupplementsByEntry:
+          boot.supplementsByEntry && typeof boot.supplementsByEntry === "object"
+            ? boot.supplementsByEntry
+            : prev.communitySupplementsByEntry,
+        deletedCommunityIds: Array.isArray(boot.deletedCommunityIds)
+          ? boot.deletedCommunityIds
+          : prev.deletedCommunityIds,
+        updatedAt: Date.now(),
+      }));
+    } catch {
+      // Keep local view gracefully if server is temporarily unreachable
+    }
+  }, []);
+
+  const syncMyLibraryFromDb = useCallback(async (user: UserProfile) => {
+    try {
+      const [lib, boot] = await Promise.all([
+        fetchMyDbLibrary(),
+        fetchCommunityBootstrap(),
+      ]);
+      setPublicAuthorsCache(boot.publicAuthorsById || {});
+      const entryPool = new Map<string, CommunityCardEntry>();
+      for (const sample of COMMUNITY_SAMPLE_CARDS) {
+        entryPool.set(sample.id, sample);
+      }
+      for (const item of boot.communityUploads || []) {
+        entryPool.set(item.id, {
+          ...item,
+          card: item.card ? normalizeCard(item.card) : item.card,
+        });
+      }
+      const mappedFavorites: FavoriteCommunityEntry[] = [];
+      for (const fav of lib.favoriteEntries || []) {
+        const entry = entryPool.get(fav.entryId);
+        if (!entry) continue;
+        mappedFavorites.push({
+          entryId: entry.id,
+          authorId: entry.authorId,
+          authorName: entry.authorName,
+          authorTitleTier:
+            entry.authorTitleTier ??
+            resolveUserTitleTier({
+              authorId: entry.authorId,
+              authorName: entry.authorName,
+            }),
+          publishedAt: entry.publishedAt,
+          favoritedAt: fav.favoritedAt,
+          card: normalizeCard({ ...entry.card }),
+        });
+      }
+
+      dbSyncedUserLibRef.current = true;
+      userLibEditedBeforeHydrateRef.current = true;
+      setUserLibraryState((prev) => ({
+        ...prev,
+        creationsByUser: {
+          ...prev.creationsByUser,
+          [user.id]: (lib.personalCards || []).map(normalizeCard),
+        },
+        favoritesByUser: {
+          ...prev.favoritesByUser,
+          [user.id]: mappedFavorites,
+        },
+        communityUploads: (boot.communityUploads || []).map((e) => ({
+          ...e,
+          card: e.card ? normalizeCard(e.card) : e.card,
+        })),
+        communitySupplementsByEntry: boot.supplementsByEntry || {},
+        deletedCommunityIds: boot.deletedCommunityIds || [],
+        notifications: Array.isArray(lib.notifications) ? lib.notifications : [],
+        updatedAt: Date.now(),
+      }));
+    } catch {
+      // Ignore transient network errors
+    }
+  }, []);
+
+  // Hydrate authenticated SQLite user session & public community data on mount
+  useEffect(() => {
+    let active = true;
+    void syncCommunityFromDb();
+    fetchCurrentDbUser()
+      .then((res) => {
+        if (!active) return;
+        if (res.user) {
+          setCurrentUser(res.user);
+          void syncMyLibraryFromDb(res.user);
+        } else {
+          setCurrentUser(null);
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setCurrentUser(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [syncCommunityFromDb, syncMyLibraryFromDb]);
 
   useEffect(() => {
     if (!userLibHydratedRef.current) return;
@@ -1076,11 +1331,17 @@ export default function App() {
             updatedAt: Date.now(),
           };
         });
+        void batchUpsertPersonalCardsDb(normalized).catch((err) => {
+          showNotice(
+            "error",
+            err instanceof Error ? `云端同步失败：${err.message}` : "导入卡片同步到 SQLite 失败"
+          );
+        });
         showNotice(
           "success",
           normalized.length > 1
-            ? `已导入 ${normalized.length} 张卡片到「我的制作」`
-            : `已导入《${firstCard.title || "未命名卡片"}》到「我的制作」`
+            ? `已导入 ${normalized.length} 张卡片到「我的制作」并同步至 SQLite`
+            : `已导入《${firstCard.title || "未命名卡片"}》到「我的制作」并同步至 SQLite`
         );
         return;
       }
@@ -1288,7 +1549,9 @@ export default function App() {
       }
       return [toSave, ...prev];
     });
-    if (currentUser) {
+    const shouldAutoSync =
+      Boolean(currentUser) && currentUser?.preferences.autoSyncArchive !== false;
+    if (shouldAutoSync && currentUser) {
       setUserLibrary((prev) => {
         const list = prev.creationsByUser[currentUser.id] ?? [];
         const exists = list.some((c) => c.id === cleanId);
@@ -1304,13 +1567,19 @@ export default function App() {
           updatedAt: Date.now(),
         };
       });
+      void upsertPersonalCardDb(toSave).catch((err) => {
+        showNotice(
+          "error",
+          err instanceof Error ? `云端同步失败：${err.message}` : "云端同步卡片失败"
+        );
+      });
     }
     setSavedJustNow(true);
     setTimeout(() => setSavedJustNow(false), 1800);
     showNotice(
       "success",
-      currentUser
-        ? `《${toSave.title || "未命名卡片"}》已保存至本地档案与我的制作`
+      shouldAutoSync
+        ? `《${toSave.title || "未命名卡片"}》已保存至本地档案与 SQLite 我的制作`
         : `《${toSave.title || "未命名卡片"}》已保存至本地档案库`,
       toSave.coverUrl
     );
@@ -1328,10 +1597,11 @@ export default function App() {
 
   const handleSyncLocalToCreations = () => {
     if (!currentUser || syncableLocalCards.length === 0) return;
+    const toSync = [...syncableLocalCards];
     setUserLibrary((prev) => {
       const existing = prev.creationsByUser[currentUser.id] ?? [];
       const existingIds = new Set(existing.map((c) => c.id));
-      const toAdd = syncableLocalCards.filter((c) => !existingIds.has(c.id));
+      const toAdd = toSync.filter((c) => !existingIds.has(c.id));
       return {
         ...prev,
         creationsByUser: {
@@ -1341,10 +1611,19 @@ export default function App() {
         updatedAt: Date.now(),
       };
     });
-    showNotice(
-      "success",
-      `已将 ${syncableLocalCards.length} 张本地自制卡片同步到「我的制作」`
-    );
+    void batchUpsertPersonalCardsDb(toSync)
+      .then(() => {
+        showNotice(
+          "success",
+          `已将 ${toSync.length} 张本地自制卡片同步到 SQLite「我的制作」`
+        );
+      })
+      .catch((err) => {
+        showNotice(
+          "error",
+          err instanceof Error ? `同步失败：${err.message}` : "同步失败"
+        );
+      });
   };
 
   const handleSaveLocalCardToCreations = (targetCard: VinylCardData) => {
@@ -1352,9 +1631,9 @@ export default function App() {
       openAuthModalWithIntent("stay", "请先登录后再保存至我的制作");
       return;
     }
+    const cleanCard = normalizeCard({ ...targetCard, updatedAt: Date.now() });
     setUserLibrary((prev) => {
       const existing = prev.creationsByUser[currentUser.id] ?? [];
-      const cleanCard = normalizeCard({ ...targetCard, updatedAt: Date.now() });
       const exists = existing.some((c) => c.id === cleanCard.id);
       const nextList = exists
         ? existing.map((c) => (c.id === cleanCard.id ? cleanCard : c))
@@ -1368,260 +1647,142 @@ export default function App() {
         updatedAt: Date.now(),
       };
     });
-    showNotice(
-      "success",
-      `已将《${targetCard.title || "未命名卡片"}》保存至「我的制作」`,
-      targetCard.coverUrl
-    );
+    void upsertPersonalCardDb(cleanCard)
+      .then(() => {
+        showNotice(
+          "success",
+          `已将《${targetCard.title || "未命名卡片"}》保存至「我的制作」`,
+          targetCard.coverUrl
+        );
+      })
+      .catch((err) => {
+        showNotice(
+          "error",
+          err instanceof Error ? `保存失败：${err.message}` : "保存到数据库失败"
+        );
+      });
   };
 
   const handleConfirmUploadCard = (
     sourceCard: VinylCardData,
-    duplicateMatch: CommunityCardEntry | null
+    _duplicateMatch: CommunityCardEntry | null
   ) => {
     if (!currentUser) return;
     const now = Date.now();
-    const authorNickname = currentUser.nickname || currentUser.username;
-    const needsReview = Boolean(duplicateMatch);
-    const normalizedCard = normalizeCard({
-      ...sourceCard,
-      tagline: resolveEffectiveTagline(sourceCard),
-      editionInfo: resolveEffectiveEditionInfo(sourceCard),
-      awardsAndReviews: resolveEffectiveAwards(sourceCard),
-      musicalCharacteristics: resolveEffectiveCharacteristics(sourceCard),
-      communityFieldSelections: undefined,
-      communitySourceId: undefined,
-      updatedAt: now,
-    });
-    const albumTitle = normalizedCard.title || "未命名专辑";
-    const dupCatalog =
-      duplicateMatch?.card.catalogNumber?.trim() ||
-      normalizedCard.catalogNumber?.trim() ||
-      undefined;
-
-    const newEntry: CommunityCardEntry = {
-      id: `community-user-${currentUser.id}-${now}-${Math.random().toString(36).slice(2, 6)}`,
-      authorId: currentUser.id,
-      authorName: authorNickname,
-      authorTitleTier: resolveUserTitleTier(currentUser),
-      sourceCardId: sourceCard.id,
-      publishedAt: now,
-      reviewStatus: needsReview ? "pending" : "approved",
-      duplicateOfEntryId: duplicateMatch?.id,
-      duplicateCatalogNumber: dupCatalog,
-      card: normalizedCard,
-    };
-
-    const newMails: SystemNotificationMessage[] = [];
-    if (needsReview) {
-      newMails.push({
-        id: `mail-user-pending-${now}-${Math.random().toString(36).slice(2, 6)}`,
-        recipientUserId: currentUser.id,
-        type: "upload_pending_notice",
-        subject: `已发送管理员审核提醒：《${albumTitle}》`,
-        senderName: "VinylCard 审核中心",
-        previewText: `编号 ${dupCatalog || "—"} 与社区现有卡片重合，系统已发送给管理员账户核验。`,
-        body: `你好 ${authorNickname}：\n\n你提交的《${albumTitle}》（唱片编号：${dupCatalog || "未填写"}）因与卡片社区现有条目存在相同编号，已自动转发至管理员账户进行人工核验。\n\n在审核完成前，你可以在「我的卡片 → 我的上传 → 审核中」查看状态。管理员审核通过或驳回后，系统将第一时间向你发送结果通知邮件。`,
-        createdAt: now,
-        read: false,
-        relatedEntryId: newEntry.id,
-        relatedCardSnapshot: normalizedCard,
-        duplicateOfEntryId: duplicateMatch?.id,
-        duplicateCatalogNumber: dupCatalog,
-      });
-      newMails.push({
-        id: `mail-admin-review-${now}-${Math.random().toString(36).slice(2, 6)}`,
-        recipientUserId: "__admins__",
-        type: "admin_review_request",
-        subject: `【用户审核邮件】${authorNickname} 投稿《${albumTitle}》`,
-        senderName: `${authorNickname} (@${currentUser.username})`,
-        previewText: `唱片编号 ${dupCatalog || "—"} 与社区已有卡片重合，点击查看完整卡片信息、档案文件并进入编辑器审核。`,
-        body: `管理员你好：\n\n用户 ${authorNickname}（@${currentUser.username}）提交了卡片《${albumTitle}》至卡片社区。系统检测到该卡片的唱片编号（${dupCatalog || "—"}）与社区已有作品重合，需要管理员核验版本差异后决定是否上线。\n\n下方已附带该卡片的完整元数据、正背面预览、原始档案文件及「进入编辑器仔细查看」入口，确认无误后可直接通过上线或填写理由驳回。`,
-        createdAt: now,
-        read: false,
-        relatedEntryId: newEntry.id,
-        relatedCardSnapshot: normalizedCard,
-        applicantUserId: currentUser.id,
-        applicantName: authorNickname,
-        duplicateOfEntryId: duplicateMatch?.id,
-        duplicateCatalogNumber: dupCatalog,
-      });
-    } else {
-      newMails.push({
-        id: `mail-user-approved-${now}-${Math.random().toString(36).slice(2, 6)}`,
-        recipientUserId: currentUser.id,
-        type: "upload_approved",
-        subject: `审核通过通知：《${albumTitle}》已在卡片社区上线`,
-        senderName: "VinylCard 审核中心",
-        previewText: `你上传的《${albumTitle}》已通过核验并上线至卡片社区。`,
-        body: `你好 ${authorNickname}：\n\n恭喜！你上传的唱片档案卡片《${albumTitle}》已通过校验并在「卡片社区」正式上线，所有访客与藏家现可浏览、使用模板或收藏该卡片。`,
-        createdAt: now,
-        read: false,
-        relatedEntryId: newEntry.id,
-        relatedCardSnapshot: normalizedCard,
-      });
-    }
-
-    setUserLibrary((prev) => ({
-      ...prev,
-      communityUploads: [newEntry, ...prev.communityUploads],
-      notifications: [...newMails, ...prev.notifications],
-      updatedAt: now,
-    }));
-    setUploadModalOpen(false);
-    setUploadPreselectCardId(null);
-    showNotice(
-      needsReview ? "info" : "success",
-      needsReview
-        ? `《${albumTitle}》编号与社区库重复，已发送管理员审核提醒，可在「通知信息」或「我的上传」查看`
-        : `已上传《${albumTitle}》至卡片社区，并已发送上线通知邮件`,
-      sourceCard.coverUrl
+    const normalizedCard = stripCardForCommunity(
+      normalizeCard({
+        ...sourceCard,
+        tagline: resolveEffectiveTagline(sourceCard),
+        editionInfo: resolveEffectiveEditionInfo(sourceCard),
+        awardsAndReviews: resolveEffectiveAwards(sourceCard),
+        musicalCharacteristics: resolveEffectiveCharacteristics(sourceCard),
+        communityFieldSelections: undefined,
+        communitySourceId: undefined,
+        updatedAt: now,
+      })
     );
+    const albumTitle = normalizedCard.title || "未命名专辑";
+
+    void submitCommunityCardDb(normalizedCard, sourceCard.id)
+      .then((res) => {
+        if (!res || !res.entry) {
+          showNotice(
+            "error",
+            "社区上传接口返回异常，请确认服务器已更新 server 文件夹并重启 Node 项目"
+          );
+          return;
+        }
+        const createdEntry = {
+          ...res.entry,
+          card: res.entry.card ? normalizeCard(res.entry.card) : normalizedCard,
+        };
+        const needsReview = (createdEntry.reviewStatus ?? "pending") === "pending";
+        const hasDupCatalog = Boolean(createdEntry.duplicateCatalogNumber);
+        setUserLibrary((prev) => ({
+          ...prev,
+          communityUploads: [
+            createdEntry,
+            ...prev.communityUploads.filter((u) => u.id !== createdEntry.id),
+          ],
+          notifications: [
+            ...(res.notifications || []),
+            ...prev.notifications,
+          ],
+          updatedAt: Date.now(),
+        }));
+        setUploadModalOpen(false);
+        setUploadPreselectCardId(null);
+        void syncMyLibraryFromDb(currentUser);
+        showNotice(
+          needsReview ? "info" : "success",
+          needsReview
+            ? hasDupCatalog
+              ? `《${albumTitle}》编号与社区库重复，已发送至管理员审核，可在「通知信息」或「我的上传」查看`
+              : `《${albumTitle}》已发送至管理员审核，审核通过后将在卡片社区上线`
+            : `已上传《${albumTitle}》至卡片社区，并已发送上线通知`,
+          sourceCard.coverUrl
+        );
+      })
+      .catch((err) => {
+        showNotice(
+          "error",
+          err instanceof Error ? err.message : "上传至卡片社区失败"
+        );
+      });
   };
 
   const handleApproveUpload = (entryId: string, note?: string) => {
     if (!currentUser || currentUser.role !== "admin") return;
-    const now = Date.now();
-    const adminName = currentUser.nickname || currentUser.username;
     const target = userLibrary.communityUploads.find((u) => u.id === entryId);
     const albumTitle = target?.card.title || "未命名专辑";
-    const cleanNote = note?.trim() || undefined;
 
-    const approveMail: SystemNotificationMessage | null = target?.authorId
-      ? {
-          id: `mail-approve-${now}-${Math.random().toString(36).slice(2, 6)}`,
-          recipientUserId: target.authorId,
-          type: "upload_approved",
-          subject: `审核通过通知：《${albumTitle}》已通过审核并上线`,
-          senderName: `社区管理员 · ${adminName}`,
-          previewText: cleanNote
-            ? `审核通过 · ${cleanNote}`
-            : `你提交的《${albumTitle}》已通过管理员审核，现已在卡片社区公开展示。`,
-          body: `你好 ${target.authorName}：\n\n管理员（${adminName}）已核验你提交的《${albumTitle}》（编号：${target.duplicateCatalogNumber || target.card.catalogNumber || "—"}），审核结论为：通过并上线。${cleanNote ? `\n\n审核备注：${cleanNote}` : ""}\n\n你的作品现已在「卡片社区」中正式显示。`,
-          createdAt: now,
-          read: false,
-          relatedEntryId: entryId,
-          relatedCardSnapshot: target.card,
-          reviewNote: cleanNote,
-        }
-      : null;
-
-    setUserLibrary((prev) => ({
-      ...prev,
-      communityUploads: prev.communityUploads.map((u) =>
-        u.id === entryId
-          ? {
-              ...u,
-              reviewStatus: "approved",
-              reviewedAt: now,
-              reviewedBy: adminName,
-              reviewNote: cleanNote,
-            }
-          : u
-      ),
-      notifications: [
-        ...(approveMail ? [approveMail] : []),
-        ...prev.notifications.map((n) =>
-          n.relatedEntryId === entryId && n.type === "admin_review_request"
-            ? { ...n, read: true }
-            : n
-        ),
-      ],
-      updatedAt: now,
-    }));
-    showNotice(
-      "success",
-      `已通过《${albumTitle}》的审核并上线至卡片社区`,
-      target?.card.coverUrl
-    );
+    void reviewCommunityCardDb(entryId, "approved", note)
+      .then(() => {
+        void syncMyLibraryFromDb(currentUser);
+        showNotice(
+          "success",
+          `已通过《${albumTitle}》的审核并上线至卡片社区`,
+          target?.card.coverUrl
+        );
+      })
+      .catch((err) => {
+        showNotice("error", err instanceof Error ? err.message : "审核操作失败");
+      });
   };
 
   const handleAdminDeleteCommunityCard = (entry: CommunityCardEntry) => {
     if (!currentUser || currentUser.role !== "admin") return;
-    const now = Date.now();
     const albumTitle = entry.card.title || "未命名专辑";
-    setUserLibrary((prev) => ({
-      ...prev,
-      communityUploads: prev.communityUploads.filter((u) => u.id !== entry.id),
-      deletedCommunityIds: prev.deletedCommunityIds.includes(entry.id)
-        ? prev.deletedCommunityIds
-        : [entry.id, ...prev.deletedCommunityIds],
-      updatedAt: now,
-    }));
-    showNotice("info", `已从卡片社区删除《${albumTitle}》`);
+    void deleteCommunityCardDb(entry.id)
+      .then(() => {
+        setUserLibrary((prev) => ({
+          ...prev,
+          communityUploads: prev.communityUploads.filter((u) => u.id !== entry.id),
+          deletedCommunityIds: prev.deletedCommunityIds.includes(entry.id)
+            ? prev.deletedCommunityIds
+            : [entry.id, ...prev.deletedCommunityIds],
+          updatedAt: Date.now(),
+        }));
+        showNotice("info", `已从卡片社区删除《${albumTitle}》`);
+      })
+      .catch((err) => {
+        showNotice("error", err instanceof Error ? err.message : "删除失败");
+      });
   };
 
   const handleRejectUpload = (entryId: string, note: string) => {
     if (!currentUser || currentUser.role !== "admin") return;
-    const now = Date.now();
-    const adminName = currentUser.nickname || currentUser.username;
     const target = userLibrary.communityUploads.find((u) => u.id === entryId);
     const albumTitle = target?.card.title || "未命名专辑";
-    const cleanNote =
-      note.trim() || "专辑编号与社区已有卡片重复，请核对版本或编号后重新提交。";
 
-    const rejectMail: SystemNotificationMessage | null = target?.authorId
-      ? {
-          id: `mail-reject-${now}-${Math.random().toString(36).slice(2, 6)}`,
-          recipientUserId: target.authorId,
-          type: "upload_rejected",
-          subject: `审核驳回通知：《${albumTitle}》未通过社区上线审核`,
-          senderName: `社区管理员 · ${adminName}`,
-          previewText: `驳回理由：${cleanNote}`,
-          body: `你好 ${target.authorName}：\n\n很抱歉，管理员（${adminName}）在核验你提交的《${albumTitle}》后未能批准其上线至卡片社区。\n\n驳回原因：${cleanNote}\n\n你可以点击下方「在编辑器中打开」修改版本或唱片编号信息后，重新从「我的制作」提交上传。`,
-          createdAt: now,
-          read: false,
-          relatedEntryId: entryId,
-          relatedCardSnapshot: target.card,
-          reviewNote: cleanNote,
-        }
-      : null;
-
-    setUserLibrary((prev) => ({
-      ...prev,
-      communityUploads: prev.communityUploads.map((u) =>
-        u.id === entryId
-          ? {
-              ...u,
-              reviewStatus: "rejected",
-              reviewedAt: now,
-              reviewedBy: adminName,
-              reviewNote: cleanNote,
-            }
-          : u
-      ),
-      notifications: [
-        ...(rejectMail ? [rejectMail] : []),
-        ...prev.notifications.map((n) =>
-          n.relatedEntryId === entryId && n.type === "admin_review_request"
-            ? { ...n, read: true }
-            : n
-        ),
-      ],
-      updatedAt: now,
-    }));
-    showNotice("info", `已驳回《${albumTitle}》的社区上传申请并发送驳回通知`);
-  };
-
-  const handleSendWelcomeEmail = (newUser: UserProfile) => {
-    const now = Date.now();
-    const displayName = newUser.nickname || newUser.username;
-    const welcomeMail: SystemNotificationMessage = {
-      id: `mail-welcome-${newUser.id}-${now}`,
-      recipientUserId: newUser.id,
-      type: "welcome",
-      subject: `欢迎加入 VinylCard，${displayName}`,
-      senderName: "VinylCard 系统中心",
-      previewText: `账号 @${newUser.username} 已激活，现在可以同步「我的制作」、发布卡片至社区并收藏喜爱作品。`,
-      body: `你好 ${displayName}：\n\n欢迎注册成为 VinylCard 唱片档案创作者！\n\n现在你可以使用以下个人空间功能：\n1. 我的制作：自动归档你编辑并保存的黑胶 LP 与 CD 唱片档案卡片。\n2. 我的上传：将个人制作署名投稿至「卡片社区」，并在上传后实时追踪审核提醒与结果。\n3. 我的收藏：在「卡片社区」随时收藏其他藏家的优质卡片，无需占用本地浏览器缓存。\n\n祝你在 VinylCard 记录更多珍贵的实体音乐记忆！`,
-      createdAt: now,
-      read: false,
-    };
-    setUserLibrary((prev) => ({
-      ...prev,
-      notifications: [welcomeMail, ...prev.notifications],
-      updatedAt: now,
-    }));
+    void reviewCommunityCardDb(entryId, "rejected", note)
+      .then(() => {
+        void syncMyLibraryFromDb(currentUser);
+        showNotice("info", `已驳回《${albumTitle}》的社区上传申请并发送驳回通知`);
+      })
+      .catch((err) => {
+        showNotice("error", err instanceof Error ? err.message : "驳回操作失败");
+      });
   };
 
   const handleMarkNotificationRead = (id: string) => {
@@ -1636,6 +1797,9 @@ export default function App() {
         updatedAt: Date.now(),
       };
     });
+    if (currentUser) {
+      void markNotificationReadDb(id).catch(() => {});
+    }
   };
 
   const handleMarkAllNotificationsRead = () => {
@@ -1647,6 +1811,7 @@ export default function App() {
       ),
       updatedAt: Date.now(),
     }));
+    void markAllNotificationsReadDb().catch(() => {});
   };
 
   const handleDeleteNotification = (id: string) => {
@@ -1655,6 +1820,9 @@ export default function App() {
       notifications: prev.notifications.filter((n) => n.id !== id),
       updatedAt: Date.now(),
     }));
+    if (currentUser) {
+      void deleteNotificationDb(id).catch(() => {});
+    }
     showNotice("info", "已删除该通知邮件");
   };
 
@@ -1663,59 +1831,62 @@ export default function App() {
       openAuthModalWithIntent("stay", "请先登录后再收藏社区卡片");
       return;
     }
-    const now = Date.now();
-    const existingList = userLibrary.favoritesByUser[currentUser.id] ?? [];
-    const alreadyFavorited = existingList.some((f) => f.entryId === entry.id);
-
-    if (alreadyFavorited) {
-      setUserLibrary((prev) => ({
-        ...prev,
-        favoritesByUser: {
-          ...prev.favoritesByUser,
-          [currentUser.id]: (prev.favoritesByUser[currentUser.id] ?? []).filter(
-            (f) => f.entryId !== entry.id
-          ),
-        },
-        updatedAt: now,
-      }));
-      showNotice(
-        "info",
-        `已从「我的收藏」移除《${entry.card.title || "未命名专辑"}》`
-      );
-      return;
-    }
-
-    const favItem: FavoriteCommunityEntry = {
-      entryId: entry.id,
-      authorId: entry.authorId,
-      authorName: entry.authorName,
-      authorTitleTier:
-        entry.authorTitleTier ??
-        resolveUserTitleTier({
+    void toggleFavoriteDb(entry.id)
+      .then((res) => {
+        const now = res.favoritedAt || Date.now();
+        if (!res.favorited) {
+          setUserLibrary((prev) => ({
+            ...prev,
+            favoritesByUser: {
+              ...prev.favoritesByUser,
+              [currentUser.id]: (prev.favoritesByUser[currentUser.id] ?? []).filter(
+                (f) => f.entryId !== entry.id
+              ),
+            },
+            updatedAt: now,
+          }));
+          showNotice(
+            "info",
+            `已从「我的收藏」移除《${entry.card.title || "未命名专辑"}》`
+          );
+          return;
+        }
+        const favItem: FavoriteCommunityEntry = {
+          entryId: entry.id,
           authorId: entry.authorId,
           authorName: entry.authorName,
-        }),
-      publishedAt: entry.publishedAt,
-      favoritedAt: now,
-      card: normalizeCard({ ...entry.card }),
-    };
-
-    setUserLibrary((prev) => ({
-      ...prev,
-      favoritesByUser: {
-        ...prev.favoritesByUser,
-        [currentUser.id]: [
-          favItem,
-          ...(prev.favoritesByUser[currentUser.id] ?? []),
-        ],
-      },
-      updatedAt: now,
-    }));
-    showNotice(
-      "success",
-      `已收藏《${entry.card.title || "未命名专辑"}》至「我的收藏」（无需下载到本地）`,
-      entry.card.coverUrl
-    );
+          authorTitleTier:
+            entry.authorTitleTier ??
+            resolveUserTitleTier({
+              authorId: entry.authorId,
+              authorName: entry.authorName,
+            }),
+          publishedAt: entry.publishedAt,
+          favoritedAt: now,
+          card: normalizeCard({ ...entry.card }),
+        };
+        setUserLibrary((prev) => ({
+          ...prev,
+          favoritesByUser: {
+            ...prev.favoritesByUser,
+            [currentUser.id]: [
+              favItem,
+              ...(prev.favoritesByUser[currentUser.id] ?? []).filter(
+                (f) => f.entryId !== entry.id
+              ),
+            ],
+          },
+          updatedAt: now,
+        }));
+        showNotice(
+          "success",
+          `已收藏《${entry.card.title || "未命名专辑"}》至「我的收藏」`,
+          entry.card.coverUrl
+        );
+      })
+      .catch((err) => {
+        showNotice("error", err instanceof Error ? err.message : "收藏操作失败");
+      });
   };
 
   const handleAddCommunitySupplement = (
@@ -1729,34 +1900,28 @@ export default function App() {
     }
     const cleanContent = content.trim();
     if (!cleanContent) return;
-    const now = Date.now();
-    const authorName = currentUser.nickname || currentUser.username;
-    const newSupplement: CommunitySupplementEntry = {
-      id: `supp-${now}-${Math.random().toString(36).slice(2, 7)}`,
-      entryId: entry.id,
-      category,
-      content: cleanContent,
-      authorId: currentUser.id,
-      authorName,
-      authorTitleTier: resolveUserTitleTier(currentUser),
-      createdAt: now,
-    };
-    setUserLibrary((prev) => ({
-      ...prev,
-      communitySupplementsByEntry: {
-        ...prev.communitySupplementsByEntry,
-        [entry.id]: [
-          newSupplement,
-          ...(prev.communitySupplementsByEntry[entry.id] ?? []),
-        ],
-      },
-      updatedAt: now,
-    }));
-    showNotice(
-      "success",
-      `已为《${entry.card.title || "未命名专辑"}》添加补充词条`,
-      entry.card.coverUrl
-    );
+    void addSupplementDb(entry.id, category, cleanContent)
+      .then((res) => {
+        setUserLibrary((prev) => ({
+          ...prev,
+          communitySupplementsByEntry: {
+            ...prev.communitySupplementsByEntry,
+            [entry.id]: [
+              res.supplement,
+              ...(prev.communitySupplementsByEntry[entry.id] ?? []),
+            ],
+          },
+          updatedAt: Date.now(),
+        }));
+        showNotice(
+          "success",
+          `已为《${entry.card.title || "未命名专辑"}》添加补充词条`,
+          entry.card.coverUrl
+        );
+      })
+      .catch((err) => {
+        showNotice("error", err instanceof Error ? err.message : "添加补充词条失败");
+      });
   };
 
   const handleDeleteCommunitySupplement = (
@@ -1764,29 +1929,28 @@ export default function App() {
     supplementId: string
   ) => {
     if (!currentUser) return;
-    setUserLibrary((prev) => {
-      const list = prev.communitySupplementsByEntry[entryId] ?? [];
-      const target = list.find((s) => s.id === supplementId);
-      if (
-        !target ||
-        (currentUser.role !== "admin" && target.authorId !== currentUser.id)
-      ) {
-        return prev;
-      }
-      const nextList = list.filter((s) => s.id !== supplementId);
-      const nextMap = { ...prev.communitySupplementsByEntry };
-      if (nextList.length === 0) {
-        delete nextMap[entryId];
-      } else {
-        nextMap[entryId] = nextList;
-      }
-      return {
-        ...prev,
-        communitySupplementsByEntry: nextMap,
-        updatedAt: Date.now(),
-      };
-    });
-    showNotice("info", "已删除该补充词条");
+    void deleteSupplementDb(supplementId)
+      .then(() => {
+        setUserLibrary((prev) => {
+          const list = prev.communitySupplementsByEntry[entryId] ?? [];
+          const nextList = list.filter((s) => s.id !== supplementId);
+          const nextMap = { ...prev.communitySupplementsByEntry };
+          if (nextList.length === 0) {
+            delete nextMap[entryId];
+          } else {
+            nextMap[entryId] = nextList;
+          }
+          return {
+            ...prev,
+            communitySupplementsByEntry: nextMap,
+            updatedAt: Date.now(),
+          };
+        });
+        showNotice("info", "已删除该补充词条");
+      })
+      .catch((err) => {
+        showNotice("error", err instanceof Error ? err.message : "删除词条失败");
+      });
   };
 
   const handleLoadPreset = (preset: "adventure" | "blank") => {
@@ -1796,12 +1960,18 @@ export default function App() {
     } else if (studioFormat === "cd") {
       setCdCardState({
         ...BLANK_CD_CARD,
+        ...(currentUser?.preferences.defaultPaperStock
+          ? { paperStock: currentUser.preferences.defaultPaperStock }
+          : {}),
         id: `custom-cd-${Date.now()}`,
         cardFormat: "cd",
       });
     } else {
       setLpCardState({
         ...BLANK_CARD,
+        ...(currentUser?.preferences.defaultPaperStock
+          ? { paperStock: currentUser.preferences.defaultPaperStock }
+          : {}),
         id: `custom-${Date.now()}`,
         cardFormat: "lp",
       });
@@ -1866,7 +2036,7 @@ export default function App() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -10, scale: 0.96 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className="no-print pointer-events-none fixed top-4 left-1/2 z-[120] w-max max-w-[min(92vw,480px)] -translate-x-1/2"
+            className="no-print pointer-events-none fixed top-[calc(1rem+env(safe-area-inset-top))] left-1/2 z-[120] w-max max-w-[min(92vw,480px)] -translate-x-1/2"
           >
             <div className="am-glass-dropdown pointer-events-auto flex items-center gap-2.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
               {notice.coverUrl ? (
@@ -1921,7 +2091,7 @@ export default function App() {
           }}
         />
 
-        <header className="am-glass-sidebar sticky top-0 z-30 shrink-0 border-b px-4 py-3 lg:hidden">
+        <header className="am-glass-sidebar sticky top-0 z-30 shrink-0 border-b px-4 pt-[calc(0.625rem+env(safe-area-inset-top))] pb-2.5 lg:hidden">
           <div className="flex items-center justify-between gap-3">
             <button
               type="button"
@@ -1930,7 +2100,7 @@ export default function App() {
               title="查看操作方法教程"
               aria-label="打开 VinylCard 操作方法教程"
               style={{ fontFamily: "var(--font-display)" }}
-              className={`inline-flex cursor-pointer items-center gap-2 rounded-xl px-1.5 py-0.5 text-[19px] font-bold tracking-tight text-[#1D1D1F] dark:text-[#F5F5F7] whitespace-nowrap shrink-0 border-0 bg-transparent text-left transition-all duration-300 ${
+              className={`inline-flex cursor-pointer items-center gap-2 rounded-xl px-1 py-0.5 text-[18px] font-bold tracking-tight text-[#1D1D1F] dark:text-[#F5F5F7] whitespace-nowrap shrink-0 border-0 bg-transparent text-left transition-all duration-300 ${
                 brandMinimizePulse
                   ? "scale-[1.04] bg-[#007AFF]/12 ring-2 ring-[#007AFF]/50 dark:bg-[#0A84FF]/18 dark:ring-[#0A84FF]/55"
                   : ""
@@ -1943,135 +2113,6 @@ export default function App() {
               />
               <span>VinylCard</span>
             </button>
-
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={handleAccountEntryClick}
-                className={`am-glass-btn inline-flex items-center gap-1.5 rounded-full py-1 pr-2.5 pl-1 text-[11px] font-medium whitespace-nowrap ${
-                  activeTab === "account" && currentUser
-                    ? "ring-1 ring-black/25 dark:ring-white/30"
-                    : ""
-                }`}
-              >
-                <UserAvatarSquare user={currentUser} size="sm" className="h-5 w-5 rounded-[6px]" />
-                <span>我的</span>
-                {currentUser && (
-                  <UserTitleBadge tier={resolveUserTitleTier(currentUser)} size="xs" />
-                )}
-                {currentUser && unreadNotificationCount > 0 ? (
-                  <span className="inline-flex h-[16px] min-w-[16px] items-center justify-center rounded-full bg-[#FF3B30] px-1 text-[10px] font-bold leading-none text-white tabular-nums dark:bg-[#FF453A]">
-                    {unreadNotificationCount > 99 ? "99+" : unreadNotificationCount}
-                  </span>
-                ) : currentUser?.role === "admin" && pendingReviewCount > 0 ? (
-                  <span className="rounded-full bg-[#FF9500]/20 px-1.5 py-0.5 text-[10px] font-semibold text-[#C96B00] tabular-nums dark:bg-[#FF9F0A]/25 dark:text-[#FF9F0A]">
-                    {pendingReviewCount}
-                  </span>
-                ) : null}
-              </button>
-              <button
-                type="button"
-                onClick={() => archiveFileInputRef.current?.click()}
-                className="am-glass-btn inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-medium whitespace-nowrap"
-              >
-                <Upload className="h-3 w-3" />
-                <span>导入</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleExportSingleCardArchive(card)}
-                className="am-glass-btn inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-medium whitespace-nowrap"
-              >
-                <Download className="h-3 w-3" />
-                <span>导出</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveToArchive}
-                className="am-glass-btn-contrast inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-semibold whitespace-nowrap"
-              >
-                {savedJustNow ? (
-                  <Check className="h-3 w-3" />
-                ) : (
-                  <BookmarkPlus className="h-3 w-3" />
-                )}
-                <span>{savedJustNow ? "已保存" : "保存"}</span>
-              </button>
-            </div>
-          </div>
-
-          <div
-            data-tour="format-switch"
-            aria-disabled={
-              activeTab === "community" ||
-              activeTab === "feedback" ||
-              activeTab === "account"
-            }
-            className={`mt-2.5 transition-all duration-200 ${
-              activeTab === "community" ||
-              activeTab === "feedback" ||
-              activeTab === "account"
-                ? "pointer-events-none select-none opacity-45 grayscale"
-                : "opacity-100"
-            }`}
-          >
-            <FluidSegmentedControl
-              ariaLabel="卡片制式切换"
-              shape="pill"
-              layout="equal"
-              size="sm"
-              disabled={
-                activeTab === "community" ||
-                activeTab === "feedback" ||
-                activeTab === "account"
-              }
-              value={studioFormat}
-              onChange={(nextFmt) => setStudioFormat(nextFmt)}
-              options={[
-                {
-                  value: "lp",
-                  label: "黑胶 LP",
-                  icon: <Disc3 className="h-3.5 w-3.5 shrink-0" />,
-                },
-                {
-                  value: "cd",
-                  label: "CD 卡片",
-                  icon: <Disc className="h-3.5 w-3.5 shrink-0" />,
-                },
-              ]}
-            />
-          </div>
-
-          <div
-            data-tour="sidebar-nav"
-            className="no-scrollbar mt-2 flex items-center gap-1.5 overflow-x-auto rounded-full bg-black/[0.05] dark:bg-white/[0.08] p-1"
-          >
-            {(
-              [
-                { id: "edit", label: "信息录入" },
-                { id: "archive", label: `我的卡片 (${savedCards.length})` },
-                { id: "community", label: "卡片社区" },
-                { id: "feedback", label: "意见反馈" },
-              ] as const
-            ).map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => {
-                  if (t.id === "community") {
-                    setCommunityResetSignal((s) => s + 1);
-                  }
-                  setActiveTab(t.id);
-                }}
-                className={`flex-1 rounded-full px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  activeTab === t.id
-                    ? "border border-black/25 bg-white/70 text-[#1D1D1F] dark:border-white/30 dark:bg-white/[0.14] dark:text-[#F5F5F7]"
-                    : "border border-transparent text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-[#F5F5F7]"
-                }`}
-              >
-                {t.label}
-              </button>
-            ))}
           </div>
         </header>
 
@@ -2097,48 +2138,6 @@ export default function App() {
               />
               <span>VinylCard</span>
             </button>
-
-            <div
-              data-tour="format-switch"
-              aria-disabled={
-                activeTab === "community" ||
-                activeTab === "feedback" ||
-                activeTab === "account"
-              }
-              className={`transition-all duration-200 ${
-                activeTab === "community" ||
-                activeTab === "feedback" ||
-                activeTab === "account"
-                  ? "pointer-events-none select-none opacity-45 grayscale"
-                  : "opacity-100"
-              }`}
-            >
-              <FluidSegmentedControl
-                ariaLabel="卡片制式切换"
-                shape="rounded"
-                layout="equal"
-                size="md"
-                disabled={
-                  activeTab === "community" ||
-                  activeTab === "feedback" ||
-                  activeTab === "account"
-                }
-                value={studioFormat}
-                onChange={(nextFmt) => setStudioFormat(nextFmt)}
-                options={[
-                  {
-                    value: "lp",
-                    label: "LP",
-                    icon: <Disc3 className="h-3.5 w-3.5 shrink-0" />,
-                  },
-                  {
-                    value: "cd",
-                    label: "CD",
-                    icon: <Disc className="h-3.5 w-3.5 shrink-0" />,
-                  },
-                ]}
-              />
-            </div>
 
             <nav data-tour="sidebar-nav" className="space-y-1">
               <button
@@ -2281,10 +2280,17 @@ export default function App() {
           </div>
         </aside>
 
-        <main className="flex w-full flex-1 flex-col lg:min-h-0 lg:flex-row lg:overflow-hidden">
+        <main className="relative flex w-full flex-1 flex-col pb-[calc(64px+env(safe-area-inset-bottom))] lg:min-h-0 lg:flex-row lg:overflow-hidden lg:pb-0">
           {hasVisitedCommunity && (
-            <div
+            <motion.div
               aria-hidden={activeTab !== "community"}
+              initial={{ opacity: 0, y: 12 }}
+              animate={
+                activeTab === "community"
+                  ? { opacity: 1, y: 0 }
+                  : { opacity: 0, y: 10 }
+              }
+              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
               className={
                 activeTab === "community"
                   ? "flex flex-1 flex-col overflow-hidden lg:h-full"
@@ -2348,11 +2354,18 @@ export default function App() {
                   openAuthModalWithIntent("stay", msg || "请先登录后再继续操作")
                 }
               />
-            </div>
+            </motion.div>
           )}
           {hasVisitedFeedback && (
-            <div
+            <motion.div
               aria-hidden={activeTab !== "feedback"}
+              initial={{ opacity: 0, y: 12 }}
+              animate={
+                activeTab === "feedback"
+                  ? { opacity: 1, y: 0 }
+                  : { opacity: 0, y: 10 }
+              }
+              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
               className={
                 activeTab === "feedback"
                   ? "flex flex-1 flex-col overflow-hidden lg:h-full"
@@ -2363,10 +2376,16 @@ export default function App() {
                 isActive={activeTab === "feedback"}
                 currentUser={currentUser}
               />
-            </div>
+            </motion.div>
           )}
           {activeTab === "archive" && (
-            <div className="flex flex-1 flex-col overflow-hidden lg:h-full">
+            <motion.div
+              key="tab-archive"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+              className="flex flex-1 flex-col overflow-hidden lg:h-full"
+            >
               <SavedArchivePanel
                 currentUser={currentUser}
                 savedCards={savedCards}
@@ -2406,32 +2425,43 @@ export default function App() {
                     },
                     updatedAt: Date.now(),
                   }));
+                  void deletePersonalCardDb(id).catch(() => {});
                   showNotice("info", "已从「我的制作」移除该卡片");
                 }}
                 onRemoveUpload={(entryId) => {
                   if (!currentUser) return;
-                  setUserLibrary((prev) => ({
-                    ...prev,
-                    communityUploads: prev.communityUploads.filter(
-                      (u) => !(u.id === entryId && u.authorId === currentUser.id)
-                    ),
-                    updatedAt: Date.now(),
-                  }));
-                  showNotice("info", "已从卡片社区撤回该上传卡片");
+                  void deleteCommunityCardDb(entryId)
+                    .then(() => {
+                      setUserLibrary((prev) => ({
+                        ...prev,
+                        communityUploads: prev.communityUploads.filter(
+                          (u) => !(u.id === entryId && u.authorId === currentUser.id)
+                        ),
+                        updatedAt: Date.now(),
+                      }));
+                      showNotice("info", "已从卡片社区撤回该上传卡片");
+                    })
+                    .catch((err) => {
+                      showNotice("error", err instanceof Error ? err.message : "撤回失败");
+                    });
                 }}
                 onRemoveFavorite={(entryId) => {
                   if (!currentUser) return;
-                  setUserLibrary((prev) => ({
-                    ...prev,
-                    favoritesByUser: {
-                      ...prev.favoritesByUser,
-                      [currentUser.id]: (
-                        prev.favoritesByUser[currentUser.id] ?? []
-                      ).filter((f) => f.entryId !== entryId),
-                    },
-                    updatedAt: Date.now(),
-                  }));
-                  showNotice("info", "已取消收藏");
+                  void toggleFavoriteDb(entryId)
+                    .then(() => {
+                      setUserLibrary((prev) => ({
+                        ...prev,
+                        favoritesByUser: {
+                          ...prev.favoritesByUser,
+                          [currentUser.id]: (
+                            prev.favoritesByUser[currentUser.id] ?? []
+                          ).filter((f) => f.entryId !== entryId),
+                        },
+                        updatedAt: Date.now(),
+                      }));
+                      showNotice("info", "已取消收藏");
+                    })
+                    .catch(() => {});
                 }}
                 onBatchDeleteLocalCards={(ids) => {
                   const idSet = new Set(ids);
@@ -2451,22 +2481,38 @@ export default function App() {
                     },
                     updatedAt: Date.now(),
                   }));
+                  void Promise.allSettled(ids.map((id) => deletePersonalCardDb(id)));
                   showNotice("info", `已批量删除 ${ids.length} 张制作卡片`);
                 }}
                 onBatchRemoveUploads={(entryIds) => {
                   if (!currentUser) return;
-                  const idSet = new Set(entryIds);
-                  setUserLibrary((prev) => ({
-                    ...prev,
-                    communityUploads: prev.communityUploads.filter(
-                      (u) => !(idSet.has(u.id) && u.authorId === currentUser.id)
-                    ),
-                    updatedAt: Date.now(),
-                  }));
-                  showNotice(
-                    "info",
-                    `已批量删除 ${entryIds.length} 张上传卡片（社区对应卡片已同步移除）`
-                  );
+                  void Promise.allSettled(entryIds.map((entryId) => deleteCommunityCardDb(entryId)))
+                    .then((results) => {
+                      const deletedIds = new Set(
+                        entryIds.filter((_, idx) => results[idx]?.status === "fulfilled")
+                      );
+                      const failedCount = entryIds.length - deletedIds.size;
+                      if (deletedIds.size > 0) {
+                        setUserLibrary((prev) => ({
+                          ...prev,
+                          communityUploads: prev.communityUploads.filter(
+                            (u) => !(deletedIds.has(u.id) && u.authorId === currentUser.id)
+                          ),
+                          updatedAt: Date.now(),
+                        }));
+                      }
+                      if (failedCount > 0) {
+                        showNotice(
+                          "error",
+                          `已删除 ${deletedIds.size} 张上传卡片，${failedCount} 张删除失败`
+                        );
+                      } else {
+                        showNotice(
+                          "info",
+                          `已批量删除 ${deletedIds.size} 张上传卡片（社区对应卡片已同步移除）`
+                        );
+                      }
+                    });
                 }}
                 onBatchRemoveFavorites={(entryIds) => {
                   if (!currentUser) return;
@@ -2481,6 +2527,7 @@ export default function App() {
                     },
                     updatedAt: Date.now(),
                   }));
+                  void Promise.allSettled(entryIds.map((entryId) => toggleFavoriteDb(entryId)));
                   showNotice("info", `已批量取消收藏 ${entryIds.length} 张卡片`);
                 }}
                 onGoCommunity={() => setActiveTab("community")}
@@ -2491,10 +2538,16 @@ export default function App() {
                   void handleImportArchiveFile(file, target)
                 }
               />
-            </div>
+            </motion.div>
           )}
           {activeTab === "account" && currentUser && (
-            <div className="flex min-w-0 flex-1 flex-col overflow-hidden lg:h-full">
+            <motion.div
+              key="tab-account"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+              className="flex min-w-0 flex-1 flex-col overflow-hidden lg:h-full"
+            >
               <UserCenterPanel
                 user={currentUser}
                 savedCards={savedCards}
@@ -2507,10 +2560,22 @@ export default function App() {
                 onExportSingleCard={(target) => void handleExportSingleCardArchive(target)}
                 onApproveUpload={handleApproveUpload}
                 onRejectUpload={handleRejectUpload}
-                onUserChange={setCurrentUser}
+                onUserChange={(nextUser) => {
+                  setCurrentUser(nextUser);
+                  if (nextUser) {
+                    void syncCommunityFromDb();
+                  }
+                }}
                 onLogout={() => {
+                  void logoutDbAccount().catch(() => {});
                   logoutCurrentUser();
                   setCurrentUser(null);
+                  setUserLibrary((prev) => ({
+                    ...prev,
+                    notifications: [],
+                    updatedAt: Date.now(),
+                  }));
+                  void syncCommunityFromDb();
                   setActiveTab("edit");
                   showNotice("info", "已退出当前账号");
                 }}
@@ -2530,16 +2595,24 @@ export default function App() {
                 onExportLibrary={() => void handleExportAllCardsArchive()}
                 onShowNotice={(type, message) => showNotice(type, message)}
               />
-            </div>
+            </motion.div>
           )}
           {activeTab === "edit" && (
-            <>
+            <motion.div
+              key="tab-edit"
+              initial={{ opacity: 0, y: 12 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+              className="flex w-full flex-1 flex-col lg:h-full lg:min-h-0 lg:flex-row lg:overflow-hidden"
+            >
               <section
                 data-tour="editor-pane"
-                className="am-editor-pane no-scrollbar w-full border-b border-black/[0.07] px-6 py-6 dark:border-white/[0.08] lg:h-full lg:w-[500px] lg:shrink-0 lg:overflow-y-auto lg:border-r lg:border-b-0 xl:w-[540px]"
+                className="am-editor-pane no-scrollbar w-full border-b border-black/[0.07] px-4 py-4 sm:px-6 sm:py-6 dark:border-white/[0.08] lg:h-full lg:w-[500px] lg:shrink-0 lg:overflow-y-auto lg:border-r lg:border-b-0 xl:w-[540px]"
               >
                 <CardEditorPanel
                   card={card}
+                  studioFormat={studioFormat}
+                  onFormatChange={(nextFmt) => setStudioFormat(nextFmt)}
                   onChange={setCard}
                   onResolveUrl={handleResolveUrl}
                   onResolveTracksOnly={handleResolveTracksOnly}
@@ -2555,6 +2628,20 @@ export default function App() {
                     setActiveTab("community");
                   }}
                 />
+                <div data-tour="archive-actions-mobile" className="mt-5 lg:hidden">
+                  <button
+                    type="button"
+                    onClick={handleSaveToArchive}
+                    className="am-glass-btn-contrast flex h-10 w-full items-center justify-center gap-1.5 rounded-full px-4 text-sm font-semibold"
+                  >
+                    {savedJustNow ? (
+                      <Check className="h-4 w-4" />
+                    ) : (
+                      <BookmarkPlus className="h-4 w-4" />
+                    )}
+                    <span>{savedJustNow ? "已保存至档案库" : "保存至档案库"}</span>
+                  </button>
+                </div>
               </section>
 
           <section
@@ -2568,96 +2655,96 @@ export default function App() {
               }}
             />
 
-            <div className="relative z-10 flex shrink-0 items-center justify-between gap-3 px-6 pt-4">
-              <div
-                className="flex min-w-0 items-center gap-2"
-                onClick={(e) => e.stopPropagation()}
-              >
-                {selectedModule && (
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-medium text-[#3A3A3C] whitespace-nowrap dark:text-[#D1D1D6]">
-                      已选「{CARD_TEXT_MODULE_LABELS[selectedModule]}」
-                    </span>
-                    <AppleGlassSelect<CardFontPresetId>
-                      ariaLabel="修改选中模块字体"
-                      size="sm"
-                      value={card.moduleFonts?.[selectedModule] ?? "default"}
-                      options={CARD_FONT_OPTIONS.map((f) => ({
-                        value: f.value,
-                        label: f.label,
-                        description: f.description,
-                        fontFamily: f.fontFamily,
-                      }))}
-                      onChange={(val) =>
-                        handleModuleFontChange(selectedModule, val)
-                      }
-                      className="w-[210px]"
-                    />
-                    <AppleGlassSelect<string>
-                      ariaLabel="修改选中模块字号"
-                      size="sm"
-                      value={String(
-                        MODULE_FONT_SIZE_OPTIONS.reduce((best, opt) => {
-                          const target = Math.max(
-                            100,
-                            card.moduleFontSizes?.[selectedModule] ?? 100
-                          );
-                          return Math.abs(opt.value - target) <
-                            Math.abs(best.value - target)
-                            ? opt
-                            : best;
-                        }).value
-                      )}
-                      options={MODULE_FONT_SIZE_OPTIONS.map((opt) => ({
-                        value: String(opt.value),
-                        label: opt.label,
-                      }))}
-                      onChange={(val) =>
-                        handleModuleFontSizeChange(selectedModule, Number(val))
-                      }
-                      className="w-[118px]"
-                    />
-                    <button
-                      type="button"
-                      aria-label="取消选中模块"
-                      onClick={() => setSelectedModule(null)}
-                      className="am-glass-btn flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              <div
-                data-tour="preview-actions"
-                className="flex shrink-0 items-center gap-2"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <button
-                  type="button"
-                  onClick={openZoomModal}
-                  className="am-glass-btn inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0"
+            <div className="relative z-10 shrink-0 px-4 pt-4 sm:px-6">
+              <div className="flex min-h-8 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+                <div
+                  className={
+                    selectedModule
+                      ? "flex w-full min-w-0 flex-col gap-1.5 sm:min-h-8 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-2"
+                      : "hidden sm:flex sm:min-h-8 sm:min-w-0"
+                  }
+                  onClick={(e) => e.stopPropagation()}
                 >
-                  <ZoomIn className="h-3.5 w-3.5 text-[#6E6E73] dark:text-[#AEAEB2]" />
-                  <span>放大查看</span>
-                </button>
+                  {selectedModule && (
+                    <>
+                      <span className="text-xs font-medium text-[#3A3A3C] whitespace-nowrap dark:text-[#D1D1D6]">
+                        已选「{CARD_TEXT_MODULE_LABELS[selectedModule]}」
+                      </span>
+                      <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto sm:flex-none">
+                        <AppleGlassSelect<CardFontPresetId>
+                          ariaLabel="修改选中模块字体"
+                          size="sm"
+                          value={card.moduleFonts?.[selectedModule] ?? "default"}
+                          options={CARD_FONT_OPTIONS.map((f) => ({
+                            value: f.value,
+                            label: f.label,
+                            description: f.description,
+                            fontFamily: f.fontFamily,
+                          }))}
+                          onChange={(val) =>
+                            handleModuleFontChange(selectedModule, val)
+                          }
+                          className="min-w-0 flex-1 sm:w-[210px] sm:flex-none"
+                        />
+                        <AppleGlassSelect<string>
+                          ariaLabel="修改选中模块字号"
+                          size="sm"
+                          value={String(
+                            MODULE_FONT_SIZE_OPTIONS.reduce((best, opt) => {
+                              const target = Math.max(
+                                100,
+                                card.moduleFontSizes?.[selectedModule] ?? 100
+                              );
+                              return Math.abs(opt.value - target) <
+                                Math.abs(best.value - target)
+                                ? opt
+                                : best;
+                            }).value
+                          )}
+                          options={MODULE_FONT_SIZE_OPTIONS.map((opt) => ({
+                            value: String(opt.value),
+                            label: opt.label,
+                          }))}
+                          onChange={(val) =>
+                            handleModuleFontSizeChange(selectedModule, Number(val))
+                          }
+                          className="w-[112px] shrink-0 sm:w-[118px]"
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
 
-                <button
-                  type="button"
-                  onClick={openPrintAndExportModal}
-                  className="am-glass-btn-contrast inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0"
+                <div
+                  data-tour="preview-actions"
+                  className="grid w-full grid-cols-2 items-center gap-2 sm:flex sm:h-8 sm:w-auto sm:shrink-0"
+                  onClick={(e) => e.stopPropagation()}
                 >
-                  <Printer className="h-3.5 w-3.5" />
-                  <span>排版 / 导出</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={openZoomModal}
+                    className="am-glass-btn inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-medium whitespace-nowrap sm:w-auto sm:px-3.5 sm:shrink-0"
+                  >
+                    <ZoomIn className="h-3.5 w-3.5 text-[#6E6E73] dark:text-[#AEAEB2]" />
+                    <span>放大查看</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={openPrintAndExportModal}
+                    className="am-glass-btn-contrast inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold whitespace-nowrap sm:w-auto sm:px-4 sm:shrink-0"
+                  >
+                    <Printer className="h-3.5 w-3.5" />
+                    <span>排版 / 导出</span>
+                  </button>
+                </div>
               </div>
             </div>
 
             <div
               ref={previewStageRef}
               data-tour="preview-stage"
-              className="relative z-10 flex flex-1 items-center justify-center overflow-hidden px-6 py-5"
+              className="relative z-10 flex min-h-[300px] flex-1 items-center justify-center overflow-hidden px-3 py-5 sm:px-6"
             >
               <div
                 className="relative shrink-0"
@@ -2821,7 +2908,7 @@ export default function App() {
               </div>
             </div>
           </section>
-            </>
+            </motion.div>
           )}
         </main>
       </div>
@@ -2831,30 +2918,55 @@ export default function App() {
           <motion.div
             key="zoom-modal"
             ref={zoomOverlayRef}
-            initial={{ opacity: 0 }}
+            initial={false}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+            exit={{ opacity: 1, transition: { duration: 0.26 } }}
             role="dialog"
             aria-modal="true"
             aria-label="卡片细节放大与 3D 实体预览"
             onDragStart={(e) => e.preventDefault()}
             onPointerDown={(e) => {
-              if (zoomMode !== "2d" || e.button !== 0) return;
+              if (zoomMode !== "2d") return;
+              if (e.pointerType === "mouse" && e.button !== 0) return;
               const target = e.target as HTMLElement;
               if (target.closest("[data-zoom-toolbar]")) return;
-              zoomDragRef.current = {
-                active: true,
-                startX: e.clientX,
-                startY: e.clientY,
-                originX: panOffset.x,
-                originY: panOffset.y,
-                moved: false,
-                startedOnCard: Boolean(target.closest("[data-zoom-card]")),
-              };
+              const pointers = activePointersRef.current;
+              pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+              if (pointers.size === 1) {
+                pinchRef.current = null;
+                zoomDragRef.current = {
+                  active: true,
+                  pointerId: e.pointerId,
+                  startX: e.clientX,
+                  startY: e.clientY,
+                  originX: panOffsetRef.current.x,
+                  originY: panOffsetRef.current.y,
+                  moved: false,
+                  startedOnCard: Boolean(target.closest("[data-zoom-card]")),
+                  hadPinch: false,
+                };
+              } else if (pointers.size >= 2) {
+                const [p1, p2] = Array.from(pointers.values());
+                const midX = (p1.x + p2.x) / 2;
+                const midY = (p1.y + p2.y) / 2;
+                const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+                pinchRef.current = {
+                  startMidX: midX,
+                  startMidY: midY,
+                  startDist: Math.max(12, dist),
+                  originX: panOffsetRef.current.x,
+                  originY: panOffsetRef.current.y,
+                  originScale: zoomScaleRef.current,
+                };
+                if (zoomDragRef.current) {
+                  zoomDragRef.current.hadPinch = true;
+                  zoomDragRef.current.moved = true;
+                }
+              }
               setIsDraggingZoom(true);
             }}
-            className={`no-print fixed inset-0 z-50 flex items-center justify-center overflow-hidden select-none ${
+            className={`no-print fixed inset-0 z-50 flex touch-none items-center justify-center overflow-hidden select-none ${
               zoomMode === "3d"
                 ? "cursor-default"
                 : isDraggingZoom
@@ -2862,100 +2974,94 @@ export default function App() {
                   : "cursor-grab"
             }`}
           >
-            {/* Shared frosted glass backdrop across both 2D and 3D zoom modes */}
-            <div
+            {/* Dedicated frosted glass backdrop animating blur & tint directly (no parent opacity group) */}
+            <motion.div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 bg-[#F5F5F7]/50 backdrop-blur-2xl dark:bg-[#1C1C1E]/58"
+              initial={
+                {
+                  "--zoom-blur": "0px",
+                  "--zoom-sat": "100%",
+                  backgroundColor: isDarkMode
+                    ? "rgba(28, 28, 30, 0)"
+                    : "rgba(245, 245, 247, 0)",
+                } as Record<string, string>
+              }
+              animate={
+                {
+                  "--zoom-blur": "28px",
+                  "--zoom-sat": "165%",
+                  backgroundColor: isDarkMode
+                    ? "rgba(28, 28, 30, 0.58)"
+                    : "rgba(245, 245, 247, 0.5)",
+                } as Record<string, string>
+              }
+              exit={
+                {
+                  "--zoom-blur": "0px",
+                  "--zoom-sat": "100%",
+                  backgroundColor: isDarkMode
+                    ? "rgba(28, 28, 30, 0)"
+                    : "rgba(245, 245, 247, 0)",
+                } as Record<string, string>
+              }
+              transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+              style={{
+                backdropFilter: "blur(var(--zoom-blur)) saturate(var(--zoom-sat))",
+                WebkitBackdropFilter: "blur(var(--zoom-blur)) saturate(var(--zoom-sat))",
+                willChange: "backdrop-filter, background-color",
+              }}
+              className="pointer-events-none absolute inset-0"
             />
 
-            <button
+            <motion.button
               type="button"
               data-zoom-toolbar="true"
               aria-label="关闭放大查看"
               onClick={() => setZoomOpen(false)}
-              className="am-glass-btn absolute top-5 right-5 z-40 flex h-9 w-9 items-center justify-center rounded-full text-[#1D1D1F] dark:text-[#F5F5F7]"
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.92 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="am-glass-btn absolute top-[calc(1.25rem+env(safe-area-inset-top))] right-4 z-40 flex h-9 w-9 items-center justify-center rounded-full text-[#1D1D1F] sm:right-5 dark:text-[#F5F5F7]"
             >
               <X className="h-4 w-4" />
-            </button>
+            </motion.button>
 
             {/* Persistent 2D Stage (stays mounted while modal is open for zero-lag switching) */}
-            <div
+            <motion.div
               aria-hidden={zoomMode !== "2d"}
-              className={`relative z-10 flex items-center justify-center transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                zoomMode === "2d"
-                  ? "visible scale-100 opacity-100"
-                  : "pointer-events-none invisible scale-[0.95] opacity-0"
-              }`}
+              initial={{ opacity: 0, scale: 0.94, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 10 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              style={{ willChange: "opacity, transform" }}
+              className="relative z-10 flex items-center justify-center"
             >
               <div
-                data-zoom-card="true"
-                className="flex shrink-0 items-start gap-8"
-                style={{
-                  transform: `translate3d(${panOffset.x}px, ${panOffset.y}px, 0) scale(${zoomScale})`,
-                  transformOrigin: "center center",
-                  transition: isDraggingZoom
-                    ? "none"
-                    : "transform 90ms cubic-bezier(0.16, 1, 0.3, 1)",
-                }}
+                className={`flex items-center justify-center transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                  zoomMode === "2d"
+                    ? "visible scale-100 opacity-100"
+                    : "pointer-events-none invisible scale-[0.95] opacity-0"
+                }`}
               >
                 <div
-                  className="pointer-events-none w-fit overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.22)] ring-1 ring-black/10 dark:shadow-[0_28px_72px_rgba(0,0,0,0.55)]"
-                  style={
-                    dims.isCd
-                      ? {
-                          width: `${displayCardWidthPx}px`,
-                          height: `${displayFrontHeightPx}px`,
-                        }
-                      : undefined
-                  }
+                  data-zoom-card="true"
+                  className="flex shrink-0 items-start gap-8"
+                  style={{
+                    transform: `translate3d(${panOffset.x}px, ${panOffset.y}px, 0) scale(${zoomScale})`,
+                    transformOrigin: "center center",
+                    transition: isDraggingZoom
+                      ? "none"
+                      : "transform 90ms cubic-bezier(0.16, 1, 0.3, 1)",
+                  }}
                 >
                   <div
-                    style={
-                      dims.isCd
-                        ? {
-                            width: `${dims.widthPxPreview}px`,
-                            height: `${dims.frontHeightPxPreview}px`,
-                            transform: `scale(${cdDisplayScale})`,
-                            transformOrigin: "top left",
-                          }
-                        : undefined
-                    }
-                  >
-                    <VinylCard card={card} viewMode="front" disableSelectionAndDrag />
-                  </div>
-                </div>
-                <div className="pointer-events-none flex flex-col gap-5">
-                  {dims.isTrifold && (
-                    <div
-                      className="w-fit overflow-hidden shadow-[0_20px_50px_rgba(0,0,0,0.2)] ring-1 ring-black/10 dark:shadow-[0_24px_60px_rgba(0,0,0,0.52)]"
-                      style={{
-                        width: `${displayCardWidthPx}px`,
-                        height: `${displaySpineHeightPx}px`,
-                      }}
-                    >
-                      <div
-                        style={
-                          dims.isCd
-                            ? {
-                                width: `${dims.widthPxPreview}px`,
-                                height: `${dims.spineHeightPxPreview}px`,
-                                transform: `scale(${cdDisplayScale})`,
-                                transformOrigin: "top left",
-                              }
-                            : undefined
-                        }
-                      >
-                        <VinylCard card={card} viewMode="spine" disableSelectionAndDrag />
-                      </div>
-                    </div>
-                  )}
-                  <div
-                    className="w-fit overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.22)] ring-1 ring-black/10 dark:shadow-[0_28px_72px_rgba(0,0,0,0.55)]"
+                    className="pointer-events-none w-fit overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.22)] ring-1 ring-black/10 dark:shadow-[0_28px_72px_rgba(0,0,0,0.55)]"
                     style={
                       dims.isCd
                         ? {
                             width: `${displayCardWidthPx}px`,
-                            height: `${displayBackHeightPx}px`,
+                            height: `${displayFrontHeightPx}px`,
                           }
                         : undefined
                     }
@@ -2965,61 +3071,130 @@ export default function App() {
                         dims.isCd
                           ? {
                               width: `${dims.widthPxPreview}px`,
-                              height: `${dims.backHeightPxPreview}px`,
+                              height: `${dims.frontHeightPxPreview}px`,
                               transform: `scale(${cdDisplayScale})`,
                               transformOrigin: "top left",
                             }
                           : undefined
                       }
                     >
-                      <VinylCard card={card} viewMode="back" disableSelectionAndDrag />
+                      <VinylCard card={card} viewMode="front" disableSelectionAndDrag />
+                    </div>
+                  </div>
+                  <div className="pointer-events-none flex flex-col gap-5">
+                    {dims.isTrifold && (
+                      <div
+                        className="w-fit overflow-hidden shadow-[0_20px_50px_rgba(0,0,0,0.2)] ring-1 ring-black/10 dark:shadow-[0_24px_60px_rgba(0,0,0,0.52)]"
+                        style={{
+                          width: `${displayCardWidthPx}px`,
+                          height: `${displaySpineHeightPx}px`,
+                        }}
+                      >
+                        <div
+                          style={
+                            dims.isCd
+                              ? {
+                                  width: `${dims.widthPxPreview}px`,
+                                  height: `${dims.spineHeightPxPreview}px`,
+                                  transform: `scale(${cdDisplayScale})`,
+                                  transformOrigin: "top left",
+                                }
+                              : undefined
+                          }
+                        >
+                          <VinylCard card={card} viewMode="spine" disableSelectionAndDrag />
+                        </div>
+                      </div>
+                    )}
+                    <div
+                      className="w-fit overflow-hidden shadow-[0_24px_64px_rgba(0,0,0,0.22)] ring-1 ring-black/10 dark:shadow-[0_28px_72px_rgba(0,0,0,0.55)]"
+                      style={
+                        dims.isCd
+                          ? {
+                              width: `${displayCardWidthPx}px`,
+                              height: `${displayBackHeightPx}px`,
+                            }
+                          : undefined
+                      }
+                    >
+                      <div
+                        style={
+                          dims.isCd
+                            ? {
+                                width: `${dims.widthPxPreview}px`,
+                                height: `${dims.backHeightPxPreview}px`,
+                                transform: `scale(${cdDisplayScale})`,
+                                transformOrigin: "top left",
+                              }
+                            : undefined
+                        }
+                      >
+                        <VinylCard card={card} viewMode="back" disableSelectionAndDrag />
+                      </div>
                     </div>
                   </div>
                 </div>
               </div>
-            </div>
+            </motion.div>
 
             {/* Persistent 3D Stage (lazily initialized on first 3D visit, kept mounted to avoid WebGL rebuild) */}
             {(hasActivated3D || zoomMode === "3d") && (
-              <div
+              <motion.div
                 aria-hidden={zoomMode !== "3d"}
-                className={`absolute inset-0 z-10 h-full w-full transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                  zoomMode === "3d"
-                    ? "visible scale-100 opacity-100"
-                    : "pointer-events-none invisible scale-[0.98] opacity-0"
-                }`}
+                initial={{ opacity: 0, scale: 0.97 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.97 }}
+                transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                className="pointer-events-none absolute inset-0 z-10 h-full w-full"
               >
-                <VinylCard3DViewer
-                  card={card}
-                  foldDegrees={zoomFoldDegrees}
-                  cameraCommand={zoomCameraCommand}
-                  isDarkMode={isDarkMode}
-                  isActive={zoomMode === "3d"}
-                />
-              </div>
+                <div
+                  className={`h-full w-full transition-[opacity,transform] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                    zoomMode === "3d"
+                      ? "pointer-events-auto visible scale-100 opacity-100"
+                      : "pointer-events-none invisible scale-[0.98] opacity-0"
+                  }`}
+                >
+                  <VinylCard3DViewer
+                    card={card}
+                    foldDegrees={zoomFoldDegrees}
+                    cameraCommand={zoomCameraCommand}
+                    isDarkMode={isDarkMode}
+                    isActive={zoomMode === "3d"}
+                  />
+                </div>
+              </motion.div>
             )}
 
-            <ZoomControlDock
-              zoomMode={zoomMode}
-              onZoomModeChange={(nextMode) => {
-                if (nextMode === "3d") setHasActivated3D(true);
-                setZoomMode(nextMode);
-              }}
-              activePreset={zoomActivePreset}
-              onSelectPreset={(preset) => {
-                setZoomActivePreset(preset);
-                setZoomCameraCommand((prev) => ({ preset, seq: prev.seq + 1 }));
-              }}
-              foldDegrees={zoomFoldDegrees}
-              onFoldDegreesChange={setZoomFoldDegrees}
-              onToggleFoldReset={() => {
-                setZoomFoldDegrees((prev) => (prev > 90 ? 0 : 178));
-                setZoomActivePreset("front-angle");
-                setZoomCameraCommand((prev) => ({ preset: "front-angle", seq: prev.seq + 1 }));
-              }}
-              isTrifold={dims.isTrifold}
-              isDarkMode={isDarkMode}
-            />
+            <motion.div
+              initial={{ y: 120 }}
+              animate={{ y: 0 }}
+              exit={{ y: 120 }}
+              transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+              style={{ willChange: "transform" }}
+              className="pointer-events-none absolute inset-0 z-30"
+            >
+              <ZoomControlDock
+                zoomMode={zoomMode}
+                onZoomModeChange={(nextMode) => {
+                  if (nextMode === "3d") setHasActivated3D(true);
+                  setZoomMode(nextMode);
+                }}
+                activePreset={zoomActivePreset}
+                onSelectPreset={(preset) => {
+                  setZoomActivePreset(preset);
+                  setZoomCameraCommand((prev) => ({ preset, seq: prev.seq + 1 }));
+                }}
+                foldDegrees={zoomFoldDegrees}
+                onFoldDegreesChange={setZoomFoldDegrees}
+                onToggleFoldReset={() => {
+                  setZoomFoldDegrees((prev) => (prev > 90 ? 0 : 178));
+                  setZoomActivePreset("front-angle");
+                  setZoomCameraCommand((prev) => ({ preset: "front-angle", seq: prev.seq + 1 }));
+                }}
+                isTrifold={dims.isTrifold}
+                isDarkMode={isDarkMode}
+              />
+            </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
@@ -3065,12 +3240,10 @@ export default function App() {
       <AuthModal
         open={authModalOpen}
         onClose={() => setAuthModalOpen(false)}
-        onSuccess={(user, noticeMessage, isNewRegistration) => {
+        onSuccess={(user, noticeMessage) => {
           setCurrentUser(user);
           setAuthModalOpen(false);
-          if (isNewRegistration && user.role !== "admin") {
-            handleSendWelcomeEmail(user);
-          }
+          void syncMyLibraryFromDb(user);
           if (authIntent === "account") {
             setActiveTab("account");
           } else if (authIntent === "upload") {
@@ -3098,6 +3271,295 @@ export default function App() {
           onConfirmUpload={handleConfirmUploadCard}
         />
       )}
+      {/* Mobile Bottom Icon Navigation Bar (< lg) */}
+      <nav
+        aria-label="移动端底部导航"
+        data-tour="sidebar-nav-mobile"
+        className="am-glass-sidebar no-print fixed inset-x-0 bottom-0 z-40 border-t px-1 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] lg:hidden"
+      >
+        <div className="mx-auto grid max-w-lg grid-cols-5 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              setActiveTab("edit");
+            }}
+            className={`relative flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors ${
+              activeTab === "edit"
+                ? "bg-black/[0.07] font-semibold text-[#1D1D1F] dark:bg-white/[0.14] dark:text-[#F5F5F7]"
+                : "text-[#6E6E73] active:bg-black/[0.04] dark:text-[#98989D] dark:active:bg-white/[0.06]"
+            }`}
+          >
+            <PenLine className="h-[19px] w-[19px] shrink-0" />
+            <span className="text-[10px] leading-none">录入</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              setActiveTab("archive");
+            }}
+            className={`relative flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors ${
+              activeTab === "archive"
+                ? "bg-black/[0.07] font-semibold text-[#1D1D1F] dark:bg-white/[0.14] dark:text-[#F5F5F7]"
+                : "text-[#6E6E73] active:bg-black/[0.04] dark:text-[#98989D] dark:active:bg-white/[0.06]"
+            }`}
+          >
+            <span className="relative flex items-center justify-center">
+              <Library className="h-[19px] w-[19px] shrink-0" />
+              {savedCards.length > 0 && (
+                <span className="absolute -top-1.5 -right-2.5 inline-flex h-[14px] min-w-[14px] items-center justify-center rounded-full bg-black/[0.09] px-1 text-[9px] font-semibold leading-none text-[#3A3A3C] tabular-nums dark:bg-white/[0.18] dark:text-[#F5F5F7]">
+                  {savedCards.length > 99 ? "99+" : savedCards.length}
+                </span>
+              )}
+            </span>
+            <span className="text-[10px] leading-none">卡片</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              setCommunityResetSignal((s) => s + 1);
+              setActiveTab("community");
+            }}
+            className={`relative flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors ${
+              activeTab === "community"
+                ? "bg-black/[0.07] font-semibold text-[#1D1D1F] dark:bg-white/[0.14] dark:text-[#F5F5F7]"
+                : "text-[#6E6E73] active:bg-black/[0.04] dark:text-[#98989D] dark:active:bg-white/[0.06]"
+            }`}
+          >
+            <Compass className="h-[19px] w-[19px] shrink-0" />
+            <span className="text-[10px] leading-none">社区</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              handleAccountEntryClick();
+            }}
+            className={`relative flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors ${
+              activeTab === "account" && currentUser
+                ? "bg-black/[0.07] font-semibold text-[#1D1D1F] dark:bg-white/[0.14] dark:text-[#F5F5F7]"
+                : "text-[#6E6E73] active:bg-black/[0.04] dark:text-[#98989D] dark:active:bg-white/[0.06]"
+            }`}
+          >
+            <span className="relative flex items-center justify-center">
+              <UserAvatarSquare
+                user={currentUser}
+                size="sm"
+                className="h-[20px] w-[20px] rounded-[6px]"
+              />
+              {currentUser && unreadNotificationCount > 0 ? (
+                <span className="absolute -top-1.5 -right-2.5 inline-flex h-[15px] min-w-[15px] items-center justify-center rounded-full bg-[#FF3B30] px-1 text-[9px] font-bold leading-none text-white tabular-nums dark:bg-[#FF453A]">
+                  {unreadNotificationCount > 99 ? "99+" : unreadNotificationCount}
+                </span>
+              ) : currentUser?.role === "admin" && pendingReviewCount > 0 ? (
+                <span className="absolute -top-1 -right-2 inline-flex h-[14px] min-w-[14px] items-center justify-center rounded-full bg-[#FF9500] px-1 text-[9px] font-bold leading-none text-white tabular-nums">
+                  {pendingReviewCount > 99 ? "99+" : pendingReviewCount}
+                </span>
+              ) : null}
+            </span>
+            <span className="text-[10px] leading-none">我的</span>
+          </button>
+
+          <button
+            type="button"
+            aria-expanded={mobileMoreOpen}
+            aria-label="更多菜单"
+            onClick={() => setMobileMoreOpen(true)}
+            className={`relative flex h-12 flex-col items-center justify-center gap-0.5 rounded-xl transition-colors ${
+              mobileMoreOpen || activeTab === "feedback"
+                ? "bg-black/[0.07] font-semibold text-[#1D1D1F] dark:bg-white/[0.14] dark:text-[#F5F5F7]"
+                : "text-[#6E6E73] active:bg-black/[0.04] dark:text-[#98989D] dark:active:bg-white/[0.06]"
+            }`}
+          >
+            <Menu className="h-[19px] w-[19px] shrink-0" />
+            <span className="text-[10px] leading-none">更多</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Mobile Slide-Out "More" Sidebar Drawer (< lg) */}
+      <AnimatePresence>
+        {mobileMoreOpen && (
+          <div className="no-print fixed inset-0 z-[70] lg:hidden">
+            <motion.div
+              key="mobile-more-backdrop"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2, ease: "easeOut" }}
+              onClick={() => setMobileMoreOpen(false)}
+              className="absolute inset-0 bg-black/30 backdrop-blur-[2px]"
+            />
+
+            <motion.aside
+              key="mobile-more-drawer"
+              role="dialog"
+              aria-modal="true"
+              aria-label="更多功能"
+              initial={{ x: "100%" }}
+              animate={{ x: 0 }}
+              exit={{ x: "100%" }}
+              transition={{ type: "spring", stiffness: 390, damping: 36, mass: 0.78 }}
+              className="am-glass-sidebar absolute inset-y-0 right-0 flex w-[min(280px,82vw)] flex-col justify-between border-l px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl"
+            >
+              <div className="no-scrollbar min-h-0 flex-1 space-y-5 overflow-y-auto pb-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <img
+                      src="https://bu.dusays.com/2025/12/28/695147de20c81.jpg"
+                      alt="VinylCard"
+                      className="h-6 w-6 shrink-0 rounded-md object-cover ring-1 ring-black/10 dark:ring-white/15"
+                    />
+                    <span
+                      style={{ fontFamily: "var(--font-display)" }}
+                      className="text-[17px] font-bold tracking-tight text-[#1D1D1F] dark:text-[#F5F5F7]"
+                    >
+                      更多功能
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="关闭更多菜单"
+                    onClick={() => setMobileMoreOpen(false)}
+                    className="am-glass-btn flex h-8 w-8 items-center justify-center rounded-full"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="space-y-1">
+                  <div className="px-2.5 pb-1 text-[11px] font-semibold tracking-wider text-[#86868B] uppercase dark:text-[#8E8E93]">
+                    页面导航
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      setActiveTab("feedback");
+                    }}
+                    className={`flex h-10 w-full items-center gap-2.5 rounded-xl px-3 text-sm transition-colors ${
+                      activeTab === "feedback"
+                        ? "bg-black/[0.065] font-semibold text-[#1D1D1F] dark:bg-white/[0.1] dark:text-[#F5F5F7]"
+                        : "font-medium text-[#3A3A3C] hover:bg-black/[0.04] dark:text-[#D1D1D6] dark:hover:bg-white/[0.06]"
+                    }`}
+                  >
+                    <MessageSquare className="h-4 w-4 shrink-0 text-[#007AFF] dark:text-[#0A84FF]" />
+                    <span>意见反馈</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      setTutorialOpen(true);
+                    }}
+                    className="flex h-10 w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-[#3A3A3C] transition-colors hover:bg-black/[0.04] dark:text-[#D1D1D6] dark:hover:bg-white/[0.06]"
+                  >
+                    <HelpCircle className="h-4 w-4 shrink-0 text-[#007AFF] dark:text-[#0A84FF]" />
+                    <span>操作教程</span>
+                  </button>
+                </div>
+
+                <div className="space-y-1 border-t border-black/[0.07] pt-4 dark:border-white/[0.08]">
+                  <div className="px-2.5 pb-1 text-[11px] font-semibold tracking-wider text-[#86868B] uppercase dark:text-[#8E8E93]">
+                    卡片与档案
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      handleOpenUploadModal();
+                    }}
+                    className="flex h-10 w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-[#3A3A3C] transition-colors hover:bg-black/[0.04] dark:text-[#D1D1D6] dark:hover:bg-white/[0.06]"
+                  >
+                    <Upload className="h-4 w-4 shrink-0 text-[#6E6E73] dark:text-[#98989D]" />
+                    <span>上传卡片</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      handleLoadPreset("adventure");
+                    }}
+                    className="flex h-10 w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-[#3A3A3C] transition-colors hover:bg-black/[0.04] dark:text-[#D1D1D6] dark:hover:bg-white/[0.06]"
+                  >
+                    <Disc3 className="h-4 w-4 shrink-0 text-[#6E6E73] dark:text-[#98989D]" />
+                    <span>载入示例卡片</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      handleLoadPreset("blank");
+                    }}
+                    className="flex h-10 w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-[#3A3A3C] transition-colors hover:bg-black/[0.04] dark:text-[#D1D1D6] dark:hover:bg-white/[0.06]"
+                  >
+                    <FilePlus2 className="h-4 w-4 shrink-0 text-[#6E6E73] dark:text-[#98989D]" />
+                    <span>新建空白卡片</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      archiveFileInputRef.current?.click();
+                    }}
+                    className="flex h-10 w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-[#3A3A3C] transition-colors hover:bg-black/[0.04] dark:text-[#D1D1D6] dark:hover:bg-white/[0.06]"
+                  >
+                    <FolderPlus className="h-4 w-4 shrink-0 text-[#6E6E73] dark:text-[#98989D]" />
+                    <span>导入档案文件</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      void handleExportSingleCardArchive(card);
+                    }}
+                    className="flex h-10 w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-[#3A3A3C] transition-colors hover:bg-black/[0.04] dark:text-[#D1D1D6] dark:hover:bg-white/[0.06]"
+                  >
+                    <Download className="h-4 w-4 shrink-0 text-[#6E6E73] dark:text-[#98989D]" />
+                    <span>导出当前档案</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savedCards.length === 0}
+                    onClick={() => {
+                      setMobileMoreOpen(false);
+                      void handleExportAllCardsArchive();
+                    }}
+                    className="flex h-10 w-full items-center gap-2.5 rounded-xl px-3 text-sm font-medium text-[#3A3A3C] transition-colors hover:bg-black/[0.04] disabled:opacity-45 dark:text-[#D1D1D6] dark:hover:bg-white/[0.06]"
+                  >
+                    <Download className="h-4 w-4 shrink-0 text-[#6E6E73] dark:text-[#98989D]" />
+                    <span>导出全部档案</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2.5 border-t border-black/[0.07] pt-4 dark:border-white/[0.08]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    handleSaveToArchive();
+                  }}
+                  className="am-glass-btn-contrast flex h-10 w-full items-center justify-center gap-1.5 rounded-full px-4 text-sm font-semibold"
+                >
+                  {savedJustNow ? (
+                    <Check className="h-4 w-4" />
+                  ) : (
+                    <BookmarkPlus className="h-4 w-4" />
+                  )}
+                  <span>{savedJustNow ? "已保存至档案库" : "保存至档案库"}</span>
+                </button>
+              </div>
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

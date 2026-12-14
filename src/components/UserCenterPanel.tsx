@@ -46,18 +46,26 @@ import {
 } from "../types/user";
 import { formatUploadDateTime } from "../utils/userLibraryStore";
 import {
-  updateAccountPassword,
-  updateCurrentUserProfile,
+  updateDbPassword,
+  updateDbProfile,
+} from "../utils/dbApiClient";
+import {
+  validateEmailFormat,
+  validateNicknameFormat,
+  validatePasswordFormat,
 } from "../utils/userSession";
 import { AppleGlassSelect } from "./AppleGlassSelect";
 import { AvatarCropModal } from "./AvatarCropModal";
+import { DatabaseAdminPanel } from "./DatabaseAdminPanel";
 import { FluidSegmentedControl } from "./FluidSegmentedControl";
 import { GlassSwitch } from "./GlassSwitch";
 import { GlassTextarea } from "./GlassTextarea";
 import { UserAvatarSquare } from "./UserAvatarSquare";
 import { UserTitleBadge } from "./UserTitleBadge";
 import {
+  DEFAULT_COVER_PLACEHOLDER_URL,
   formatBackArtistDisplay,
+  handleCoverImageError,
   resolveDisplayCoverUrl,
   VinylCard,
 } from "./VinylCard";
@@ -68,7 +76,8 @@ type UserCenterSection =
   | "preferences"
   | "security"
   | "cards"
-  | "moderation";
+  | "moderation"
+  | "database";
 
 interface UserCenterPanelProps {
   user: UserProfile;
@@ -362,6 +371,7 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
     isAdmin ? "review" : "all"
   );
   const [selectedMailId, setSelectedMailId] = useState<string | null>(null);
+  const [pinnedUnreadMailId, setPinnedUnreadMailId] = useState<string | null>(null);
   const [mailCardSide, setMailCardSide] = useState<"front" | "back">("front");
   const [showRawArchiveJson, setShowRawArchiveJson] = useState(false);
 
@@ -396,7 +406,7 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
     setEmailDraft(user.email ?? "");
     setBioDraft(user.bio ?? "");
     setAvatarUrlDraft(user.avatarUrl ?? "");
-    if (!isAdmin && activeSection === "moderation") {
+    if (!isAdmin && (activeSection === "moderation" || activeSection === "database")) {
       setActiveSection("profile");
     }
     if (!isAdmin && mailFilter === "review") {
@@ -411,10 +421,18 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
       );
     }
     if (mailFilter === "unread") {
-      return sortedNotifications.filter((n) => !n.read);
+      return sortedNotifications.filter(
+        (n) => !n.read || (pinnedUnreadMailId !== null && n.id === pinnedUnreadMailId)
+      );
     }
     return sortedNotifications;
-  }, [sortedNotifications, mailFilter, isAdmin]);
+  }, [sortedNotifications, mailFilter, isAdmin, pinnedUnreadMailId]);
+
+  useEffect(() => {
+    if (activeSection !== "notifications" || mailFilter !== "unread") {
+      setPinnedUnreadMailId(null);
+    }
+  }, [activeSection, mailFilter]);
 
   useEffect(() => {
     if (activeSection !== "notifications") return;
@@ -428,11 +446,11 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
     ) {
       const first = filteredNotifications[0];
       setSelectedMailId(first.id);
-      if (!first.read) {
+      if (mailFilter !== "unread" && !first.read) {
         onMarkNotificationRead?.(first.id);
       }
     }
-  }, [activeSection, filteredNotifications, selectedMailId, onMarkNotificationRead]);
+  }, [activeSection, filteredNotifications, selectedMailId, mailFilter, onMarkNotificationRead]);
 
   const selectedMail = useMemo(
     () =>
@@ -446,6 +464,9 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
     setSelectedMailId(msg.id);
     setMailCardSide("front");
     setShowRawArchiveJson(false);
+    if (mailFilter === "unread" && !msg.read) {
+      setPinnedUnreadMailId(msg.id);
+    }
     if (!msg.read) {
       onMarkNotificationRead?.(msg.id);
     }
@@ -477,56 +498,76 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
     reader.readAsDataURL(file);
   };
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanEmail = emailDraft.trim();
-    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      onShowNotice("error", "邮箱格式不正确，请检查后再保存");
+    const cleanNickname = nicknameDraft.trim();
+    const cleanEmail = emailDraft.trim().toLowerCase();
+
+    const nickErr = validateNicknameFormat(cleanNickname);
+    if (nickErr) {
+      onShowNotice("error", nickErr);
       return;
     }
-    const updated = updateCurrentUserProfile(user.id, {
-      nickname: nicknameDraft.trim() || user.username,
-      email: cleanEmail,
-      bio: bioDraft.trim(),
-      avatarUrl: avatarUrlDraft.trim(),
-    });
-    if (updated) {
-      onUserChange(updated);
-      onShowNotice("success", "个人资料已保存");
+    const emailErr = validateEmailFormat(cleanEmail);
+    if (emailErr) {
+      onShowNotice("error", emailErr);
+      return;
+    }
+    try {
+      const res = await updateDbProfile({
+        nickname: cleanNickname,
+        email: cleanEmail,
+        bio: bioDraft.trim(),
+        avatarUrl: avatarUrlDraft.trim(),
+      });
+      onUserChange(res.user);
+      onShowNotice("success", "个人资料已保存并同步至数据库");
+    } catch (err) {
+      onShowNotice("error", err instanceof Error ? err.message : "保存个人资料失败");
     }
   };
 
-  const handleUpdatePreferences = (
+  const handleUpdatePreferences = async (
     patch: Partial<UserProfile["preferences"]>
   ) => {
-    const updated = updateCurrentUserProfile(user.id, {
-      preferences: {
-        ...user.preferences,
-        ...patch,
-      },
-    });
-    if (updated) {
-      onUserChange(updated);
-      onShowNotice("success", "偏好设置已保存");
+    try {
+      const res = await updateDbProfile({
+        preferences: {
+          ...user.preferences,
+          ...patch,
+        },
+      });
+      onUserChange(res.user);
+      onShowNotice("success", "偏好设置已保存并同步至数据库");
+    } catch (err) {
+      onShowNotice("error", err instanceof Error ? err.message : "保存偏好设置失败");
     }
   };
 
-  const handlePasswordSubmit = (e: React.FormEvent) => {
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setPwError(null);
+    const pwErr = validatePasswordFormat(newPw);
+    if (pwErr) {
+      setPwError(pwErr);
+      return;
+    }
     if (newPw !== confirmNewPw) {
       setPwError("两次输入的新密码不一致");
       return;
     }
-    const result = updateAccountPassword(user.id, currentPw, newPw);
-    if (!result.ok) {
-      setPwError(result.error);
-      return;
+    try {
+      await updateDbPassword({
+        currentPassword: currentPw,
+        newPassword: newPw,
+      });
+      setCurrentPw("");
+      setNewPw("");
+      setConfirmNewPw("");
+      onShowNotice("success", "登录密码已更新");
+    } catch (err) {
+      setPwError(err instanceof Error ? err.message : "密码修改失败");
     }
-    setCurrentPw("");
-    setNewPw("");
-    setConfirmNewPw("");
-    onShowNotice("success", "登录密码已更新");
   };
 
   const draftAvatarSrc = avatarUrlDraft ? resolveDisplayCoverUrl(avatarUrlDraft) : "";
@@ -537,8 +578,8 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
         aria-hidden="true"
         className="am-editor-pane pointer-events-none absolute inset-0 z-0"
       />
-      <div className="no-scrollbar relative z-10 min-w-0 flex-1 overflow-y-auto px-6 pt-6 pb-20 lg:px-9 lg:pt-7 lg:pb-20">
-        <div className="mx-auto w-full max-w-[1160px] min-w-0 space-y-6">
+      <div className="no-scrollbar relative z-10 min-w-0 flex-1 overflow-y-auto px-4 pt-5 pb-20 sm:px-6 sm:pt-6 lg:px-9 lg:pt-7 lg:pb-20">
+        <div className="mx-auto w-full max-w-[1160px] min-w-0 space-y-5 sm:space-y-6">
           {/* Header */}
           <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-black/[0.07] pb-4 dark:border-white/[0.08]">
             <div>
@@ -546,11 +587,8 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                 style={{ fontFamily: "var(--font-display)" }}
                 className="text-2xl font-bold tracking-tight text-[#1D1D1F] dark:text-[#F5F5F7]"
               >
-                我的用户中心
+                用户中心
               </h1>
-              <p className="mt-1 text-xs text-[#6E6E73] dark:text-[#98989D]">
-                管理个人资料、方形头像、创作偏好与本机档案（当前为本地用户系统框架，已预留服务端数据库接口）
-              </p>
             </div>
             <button
               type="button"
@@ -564,7 +602,7 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
 
           <div className="space-y-6">
             {/* Profile Summary Banner */}
-            <div className="am-glass-card rounded-3xl p-6">
+            <div className="am-glass-card rounded-3xl p-4 sm:p-6">
               <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex min-w-0 items-center gap-4">
                   <UserAvatarSquare user={user} size="xl" />
@@ -586,11 +624,11 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                       <span aria-hidden="true">·</span>
                       <span>最近登录 {formatDateLabel(user.lastLoginAt)}</span>
                     </div>
-                    {user.bio && (
-                      <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[#3A3A3C] dark:text-[#D1D1D6]">
-                        {user.bio}
-                      </p>
-                    )}
+                    <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-[#3A3A3C] dark:text-[#D1D1D6]">
+                      {user.bio?.trim()
+                        ? user.bio
+                        : "这个人很神秘，什么都没有留下"}
+                    </p>
                   </div>
                 </div>
 
@@ -648,8 +686,55 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                 </div>
               )}
 
-            {/* Sub-navigation */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            {/* Sub-navigation (Dropdown on Mobile, Segmented Control on Desktop) */}
+            <div className="sm:hidden">
+              <AppleGlassSelect<UserCenterSection>
+                ariaLabel="用户中心功能分区"
+                size="sm"
+                value={activeSection}
+                onChange={setActiveSection}
+                options={[
+                  ...(isAdmin
+                    ? [
+                        {
+                          value: "notifications" as const,
+                          label:
+                            unreadNotificationCount > 0
+                              ? `通知信息 (${unreadNotificationCount > 99 ? "99+" : unreadNotificationCount})`
+                              : "通知信息",
+                        },
+                        {
+                          value: "moderation" as const,
+                          label:
+                            pendingReviews.length > 0
+                              ? `上传审核 (${pendingReviews.length})`
+                              : "上传审核",
+                        },
+                        { value: "profile" as const, label: "个人资料" },
+                      ]
+                    : [
+                        { value: "profile" as const, label: "个人资料" },
+                        {
+                          value: "notifications" as const,
+                          label:
+                            unreadNotificationCount > 0
+                              ? `通知信息 (${unreadNotificationCount > 99 ? "99+" : unreadNotificationCount})`
+                              : "通知信息",
+                        },
+                      ]),
+                  { value: "preferences", label: "创作偏好" },
+                  { value: "security", label: "账号安全" },
+                  { value: "cards", label: `我的近期卡片 (${savedCards.length})` },
+                  ...(isAdmin
+                    ? [{ value: "database" as const, label: "数据库管理" }]
+                    : []),
+                ]}
+                className="w-full"
+              />
+            </div>
+
+            <div className="no-scrollbar hidden max-w-full overflow-x-auto pb-0.5 sm:block">
+              <div className="inline-flex min-w-max items-center">
               <FluidSegmentedControl<UserCenterSection>
                 ariaLabel="用户中心功能分区"
                 size="md"
@@ -705,8 +790,12 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                   { value: "preferences", label: "创作偏好" },
                   { value: "security", label: "账号安全" },
                   { value: "cards", label: `我的近期卡片 (${savedCards.length})` },
+                  ...(isAdmin
+                    ? [{ value: "database" as const, label: "数据库管理" }]
+                    : []),
                 ]}
               />
+              </div>
             </div>
 
             {/* Section Body */}
@@ -815,7 +904,11 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                         shape="rounded"
                         layout="auto"
                         value={mailFilter}
-                        onChange={setMailFilter}
+                        onChange={(nextFilter) => {
+                          setMailFilter(nextFilter);
+                          setPinnedUnreadMailId(null);
+                          setSelectedMailId(null);
+                        }}
                         options={
                           isAdmin
                             ? [
@@ -896,7 +989,7 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                       </div>
                       <p className="mt-1 text-[11px] text-[#6E6E73] dark:text-[#98989D]">
                         {isAdmin
-                          ? "当用户上传存在重复编号的卡片时，审核邮件会发送至此处"
+                          ? "当用户提交卡片上传社区申请时，审核邮件会发送至此处"
                           : "注册欢迎信、上传审核提醒与审核结果邮件都会保存在这里"}
                       </p>
                     </div>
@@ -1121,20 +1214,19 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                                       </div>
                                       <div className="mt-2 flex items-center gap-3 min-w-0">
                                         <div className="h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-[#EAE6DC] dark:bg-[#2C2C2E]">
-                                          {matchedExisting.card.coverUrl ? (
-                                            <img
-                                              src={resolveDisplayCoverUrl(
-                                                matchedExisting.card.coverUrl
-                                              )}
-                                              alt={matchedExisting.card.title}
-                                              referrerPolicy="no-referrer"
-                                              className="h-full w-full object-cover"
-                                            />
-                                          ) : (
-                                            <div className="flex h-full w-full items-center justify-center text-[#86868B]">
-                                              <Disc3 className="h-4 w-4" />
-                                            </div>
-                                          )}
+                                          <img
+                                            src={
+                                              matchedExisting.card.coverUrl
+                                                ? resolveDisplayCoverUrl(
+                                                    matchedExisting.card.coverUrl
+                                                  ) || DEFAULT_COVER_PLACEHOLDER_URL
+                                                : DEFAULT_COVER_PLACEHOLDER_URL
+                                            }
+                                            alt={matchedExisting.card.title || "默认唱片封面"}
+                                            referrerPolicy="no-referrer"
+                                            onError={handleCoverImageError}
+                                            className="h-full w-full object-cover"
+                                          />
                                         </div>
                                         <div className="min-w-0 flex-1 text-xs">
                                           <div className="truncate font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
@@ -1309,20 +1401,6 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                                                 ]?.label ?? detailCard.paperStock}
                                               </dd>
                                             </div>
-                                            <div className="break-words">
-                                              <dt className="inline text-[#6E6E73] dark:text-[#98989D]">
-                                                购入信息：
-                                              </dt>
-                                              <dd className="inline text-[#1D1D1F] dark:text-[#F5F5F7]">
-                                                {[
-                                                  detailCard.purchaseChannel,
-                                                  detailCard.purchaseDate,
-                                                  detailCard.purchasePrice,
-                                                ]
-                                                  .filter(Boolean)
-                                                  .join(" · ") || "未填写"}
-                                              </dd>
-                                            </div>
                                             <div className="break-all">
                                               <dt className="inline text-[#6E6E73] dark:text-[#98989D]">
                                                 档案文件：
@@ -1423,35 +1501,6 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                                           )}
                                         </div>
                                       )}
-
-                                      {(() => {
-                                        const moreAlbums = (
-                                          detailCard.cardFormat === "cd"
-                                            ? detailCard.cdMoreAlbums
-                                            : detailCard.lpMoreAlbums
-                                        )?.filter(Boolean);
-                                        if (!moreAlbums || moreAlbums.length === 0) {
-                                          return null;
-                                        }
-                                        return (
-                                          <div className="min-w-0 pt-3.5">
-                                            <div className="mb-2 text-[11px] font-semibold text-[#6E6E73] tabular-nums dark:text-[#98989D]">
-                                              更多专辑封面 ({moreAlbums.length})
-                                            </div>
-                                            <div className="flex flex-wrap gap-2">
-                                              {moreAlbums.map((url, idx) => (
-                                                <img
-                                                  key={`${idx}-${url.slice(0, 24)}`}
-                                                  src={resolveDisplayCoverUrl(url)}
-                                                  alt={`相关专辑 ${idx + 1}`}
-                                                  referrerPolicy="no-referrer"
-                                                  className="h-11 w-11 rounded-lg object-cover ring-1 ring-black/10 dark:ring-white/15"
-                                                />
-                                              ))}
-                                            </div>
-                                          </div>
-                                        );
-                                      })()}
                                     </div>
                                   </div>
 
@@ -1492,10 +1541,14 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                                           onClick={() => {
                                             const note =
                                               reviewNotesDraft[linkedEntry.id] ?? "";
+                                            const fallbackReason =
+                                              matchedExisting ||
+                                              linkedEntry.duplicateCatalogNumber
+                                                ? "唱片编号与社区已有卡片重复"
+                                                : "未通过管理员上线审核，请完善卡片信息或封面后重新提交。";
                                             onRejectUpload?.(
                                               linkedEntry.id,
-                                              note.trim() ||
-                                                "唱片编号与社区已有卡片重复"
+                                              note.trim() || fallbackReason
                                             );
                                             setReviewNotesDraft((prev) => ({
                                               ...prev,
@@ -1534,20 +1587,19 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                                 /* Normal User Card Attachment Summary */
                                 <div className="flex min-w-0 items-center gap-3.5 rounded-2xl bg-black/[0.03] p-3 dark:bg-white/[0.04]">
                                   <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl bg-[#EAE6DC] dark:bg-[#2C2C2E]">
-                                    {detailCard.coverUrl ? (
-                                      <img
-                                        src={resolveDisplayCoverUrl(
-                                          detailCard.coverUrl
-                                        )}
-                                        alt={detailCard.title}
-                                        referrerPolicy="no-referrer"
-                                        className="h-full w-full object-cover"
-                                      />
-                                    ) : (
-                                      <div className="flex h-full w-full items-center justify-center text-[#86868B] dark:text-[#636366]">
-                                        <Disc3 className="h-5 w-5" />
-                                      </div>
-                                    )}
+                                    <img
+                                      src={
+                                        detailCard.coverUrl
+                                          ? resolveDisplayCoverUrl(
+                                              detailCard.coverUrl
+                                            ) || DEFAULT_COVER_PLACEHOLDER_URL
+                                          : DEFAULT_COVER_PLACEHOLDER_URL
+                                      }
+                                      alt={detailCard.title || "默认唱片封面"}
+                                      referrerPolicy="no-referrer"
+                                      onError={handleCoverImageError}
+                                      className="h-full w-full object-cover"
+                                    />
                                   </div>
                                   <div className="min-w-0 flex-1">
                                     <div className="truncate text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
@@ -1636,14 +1688,16 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                       htmlFor="profile-nickname"
                       className="mb-1.5 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]"
                     >
-                      用户昵称
+                      用户昵称 *
                     </label>
                     <input
                       id="profile-nickname"
                       type="text"
+                      required
+                      maxLength={24}
                       value={nicknameDraft}
                       onChange={(e) => setNicknameDraft(e.target.value)}
-                      placeholder="输入显示昵称"
+                      placeholder="输入显示昵称（2-24 字符）"
                       className="am-glass-input w-full rounded-xl px-3.5 py-2 text-sm"
                     />
                   </div>
@@ -1653,11 +1707,12 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                       htmlFor="profile-email"
                       className="mb-1.5 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]"
                     >
-                      绑定邮箱
+                      绑定邮箱 *
                     </label>
                     <input
                       id="profile-email"
                       type="email"
+                      required
                       value={emailDraft}
                       onChange={(e) => setEmailDraft(e.target.value)}
                       placeholder="name@example.com"
@@ -1785,10 +1840,10 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                   <div className="flex items-center justify-between gap-4">
                     <div>
                       <div className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                        自动同步本机档案（预留服务端开关）
+                        自动同步至服务端 SQLite 数据库
                       </div>
                       <div className="mt-0.5 text-[11px] text-[#6E6E73] dark:text-[#98989D]">
-                        接入腾讯云 MySQL / PostgreSQL 后，保存卡片将自动同步至当前账号云端库
+                        开启后，保存卡片将自动同步至当前账号的「我的制作」服务端数据库
                       </div>
                     </div>
                     <GlassSwitch
@@ -1885,9 +1940,10 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                       <input
                         id="sec-new-pw"
                         type="password"
+                        maxLength={16}
                         value={newPw}
                         onChange={(e) => setNewPw(e.target.value)}
-                        placeholder="至少 6 位字符"
+                        placeholder="8-16 位字母和数字（可含常用标点）"
                         className="am-glass-input w-full rounded-xl px-3.5 py-2 text-sm"
                       />
                     </div>
@@ -1901,6 +1957,7 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                       <input
                         id="sec-confirm-pw"
                         type="password"
+                        maxLength={16}
                         value={confirmNewPw}
                         onChange={(e) => setConfirmNewPw(e.target.value)}
                         placeholder="再次输入新密码"
@@ -1964,18 +2021,13 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                           className="am-glass-btn flex items-center gap-3 rounded-2xl p-3 text-left"
                         >
                           <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-black/10 bg-[#F2F2F7] dark:border-white/12 dark:bg-[#2C2C2E]">
-                            {coverSrc ? (
-                              <img
-                                src={coverSrc}
-                                alt={c.title}
-                                referrerPolicy="no-referrer"
-                                className="h-full w-full object-cover"
-                              />
-                            ) : (
-                              <div className="flex h-full w-full items-center justify-center text-[#86868B] dark:text-[#636366]">
-                                <Disc3 className="h-5 w-5" />
-                              </div>
-                            )}
+                            <img
+                              src={coverSrc || DEFAULT_COVER_PLACEHOLDER_URL}
+                              alt={c.title || "默认唱片封面"}
+                              referrerPolicy="no-referrer"
+                              onError={handleCoverImageError}
+                              className="h-full w-full object-cover"
+                            />
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
@@ -2001,10 +2053,10 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                     <ShieldCheck className="h-4 w-4 text-[#007AFF] dark:text-[#0A84FF]" />
                     <div>
                       <h3 className="text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                        社区上传与重复编号审核队列
+                        社区上传审核队列
                       </h3>
                       <p className="mt-0.5 text-xs text-[#6E6E73] dark:text-[#98989D]">
-                        用户上传专辑编号与社区库重合时将发送至此，审核通过后即在卡片社区公开上线
+                        所有用户提交至卡片社区的卡片均须经管理员审核通过后方可在社区公开上线（重复编号将额外提醒）
                       </p>
                     </div>
                   </div>
@@ -2073,18 +2125,13 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                               <div className="flex min-w-0 items-start gap-3.5">
                                 <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-black/10 bg-[#EAE6DC] dark:border-white/12 dark:bg-[#2C2C2E]">
-                                  {coverSrc ? (
-                                    <img
-                                      src={coverSrc}
-                                      alt={entry.card.title}
-                                      referrerPolicy="no-referrer"
-                                      className="h-full w-full object-cover"
-                                    />
-                                  ) : (
-                                    <div className="flex h-full w-full items-center justify-center text-[#86868B] dark:text-[#636366]">
-                                      <Disc3 className="h-5 w-5" />
-                                    </div>
-                                  )}
+                                  <img
+                                    src={coverSrc || DEFAULT_COVER_PLACEHOLDER_URL}
+                                    alt={entry.card.title || "默认唱片封面"}
+                                    referrerPolicy="no-referrer"
+                                    onError={handleCoverImageError}
+                                    className="h-full w-full object-cover"
+                                  />
                                 </div>
 
                                 <div className="min-w-0 space-y-1">
@@ -2204,10 +2251,14 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => {
+                                      const fallbackReason =
+                                        matchedExisting ||
+                                        entry.duplicateCatalogNumber
+                                          ? "唱片编号与社区已有卡片重复"
+                                          : "未通过管理员上线审核，请完善卡片信息或封面后重新提交。";
                                       onRejectUpload?.(
                                         entry.id,
-                                        noteValue.trim() ||
-                                          "唱片编号与社区已有卡片重复"
+                                        noteValue.trim() || fallbackReason
                                       );
                                       setReviewNotesDraft((prev) => ({
                                         ...prev,
@@ -2246,6 +2297,10 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                   );
                 })()}
               </div>
+            )}
+
+            {activeSection === "database" && isAdmin && (
+              <DatabaseAdminPanel defaultUsername={user.username || "CapyPola"} />
             )}
           </div>
         </div>

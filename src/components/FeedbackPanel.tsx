@@ -15,9 +15,88 @@ interface FeedbackPanelProps {
 
 const DEFAULT_TWIKOO_ENV_ID = "https://vinyltwikoo.capypola.cn/";
 const TWIKOO_META_STORAGE_KEY = "twikoo";
+const TWIKOO_ACCESS_TOKEN_KEY = "twikoo-access-token";
 const TWIKOO_SYNC_UID_KEY = "vinylcard_twikoo_synced_uid";
 const EMAIL_PATTERN =
   /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
+
+function readTwikooAccessToken(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return (window.localStorage.getItem(TWIKOO_ACCESS_TOKEN_KEY) ?? "").trim();
+  } catch {
+    return "";
+  }
+}
+
+function isTwikooUserTrashButton(btn: HTMLButtonElement): boolean {
+  if (!btn.closest(".tk-action") || !btn.classList.contains("tk-action-link")) {
+    return false;
+  }
+  const svgs = btn.querySelectorAll("svg");
+  for (const svg of Array.from(svgs)) {
+    const viewBox = (
+      svg.getAttribute("viewBox") ||
+      svg.getAttribute("viewbox") ||
+      ""
+    ).trim();
+    if (viewBox.includes("448")) return true;
+  }
+  const paths = btn.querySelectorAll("path");
+  for (const pathEl of Array.from(paths)) {
+    const d = (pathEl.getAttribute("d") || "").trim();
+    if (d.startsWith("M166.2") || d.startsWith("M136.7")) return true;
+  }
+  return false;
+}
+
+function isTwikooAdminDeleteButton(btn: HTMLButtonElement): boolean {
+  const label = (btn.textContent ?? "").trim();
+  return (
+    Boolean(btn.closest(".tk-admin-actions, .tk-actions")) &&
+    (label === "删除" || label.toLowerCase() === "delete")
+  );
+}
+
+function markTwikooDeleteButtons(root: HTMLElement, isAdmin: boolean): void {
+  const buttons = root.querySelectorAll("button");
+  buttons.forEach((btn) => {
+    if (isTwikooUserTrashButton(btn)) {
+      if (btn.getAttribute("data-vc-user-trash") !== "true") {
+        btn.setAttribute("data-vc-user-trash", "true");
+      }
+      if (!btn.disabled) btn.disabled = true;
+      if (btn.tabIndex !== -1) btn.tabIndex = -1;
+      if (btn.getAttribute("aria-hidden") !== "true") {
+        btn.setAttribute("aria-hidden", "true");
+      }
+      return;
+    }
+
+    if (btn.hasAttribute("data-vc-user-trash")) {
+      btn.removeAttribute("data-vc-user-trash");
+    }
+
+    if (isTwikooAdminDeleteButton(btn)) {
+      if (btn.getAttribute("data-vc-delete-btn") !== "true") {
+        btn.setAttribute("data-vc-delete-btn", "true");
+      }
+      if (!isAdmin) {
+        if (!btn.disabled) btn.disabled = true;
+        if (btn.tabIndex !== -1) btn.tabIndex = -1;
+        if (btn.getAttribute("aria-hidden") !== "true") {
+          btn.setAttribute("aria-hidden", "true");
+        }
+      } else {
+        if (btn.disabled) btn.disabled = false;
+        if (btn.hasAttribute("tabindex")) btn.removeAttribute("tabindex");
+        if (btn.hasAttribute("aria-hidden")) btn.removeAttribute("aria-hidden");
+      }
+    } else if (btn.hasAttribute("data-vc-delete-btn")) {
+      btn.removeAttribute("data-vc-delete-btn");
+    }
+  });
+}
 
 function syncTwikooLocalMeta(user: UserProfile | null): void {
   if (typeof window === "undefined") return;
@@ -393,15 +472,76 @@ export const FeedbackPanel: React.FC<FeedbackPanelProps> = ({
   const observerRef = useRef<MutationObserver | null>(null);
   const isMutatingDomRef = useRef(false);
   const pendingDeleteButtonRef = useRef<HTMLButtonElement | null>(null);
+  const isTwikooAdminRef = useRef(false);
+  const lastCheckedTokenRef = useRef<string | null>(null);
+  const lastPanelPresentRef = useRef(false);
+  const adminCheckSeqRef = useRef(0);
   const [initError, setInitError] = useState<string | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
   const [showManualMeta, setShowManualMeta] = useState(false);
+  const [isTwikooAdmin, setIsTwikooAdmin] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [deleteConfirmSnippet, setDeleteConfirmSnippet] = useState("");
+
+  useEffect(() => {
+    isTwikooAdminRef.current = isTwikooAdmin;
+    const root = containerRef.current;
+    if (root) {
+      markTwikooDeleteButtons(root, isTwikooAdmin);
+    }
+  }, [isTwikooAdmin]);
 
   const configuredEnvId =
     (import.meta.env.VITE_TWIKOO_ENV_ID ?? "").trim() || DEFAULT_TWIKOO_ENV_ID;
   const isConfigured = configuredEnvId.length > 0;
+
+  const verifyTwikooAdminStatus = useCallback(
+    async (force = false) => {
+      const token = readTwikooAccessToken();
+      if (!isConfigured || !token) {
+        adminCheckSeqRef.current += 1;
+        lastCheckedTokenRef.current = token;
+        isTwikooAdminRef.current = false;
+        setIsTwikooAdmin(false);
+        return;
+      }
+
+      if (!force && lastCheckedTokenRef.current === token) {
+        return;
+      }
+
+      const seq = ++adminCheckSeqRef.current;
+      lastCheckedTokenRef.current = token;
+
+      try {
+        const resp = await fetch(configuredEnvId, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            envId: configuredEnvId,
+            event: "GET_CONFIG",
+            accessToken: token,
+          }),
+        });
+        if (seq !== adminCheckSeqRef.current) return;
+        if (!resp.ok) {
+          isTwikooAdminRef.current = false;
+          setIsTwikooAdmin(false);
+          return;
+        }
+        const data = (await resp.json()) as { config?: { IS_ADMIN?: boolean } };
+        if (seq !== adminCheckSeqRef.current) return;
+        const verified = data?.config?.IS_ADMIN === true;
+        isTwikooAdminRef.current = verified;
+        setIsTwikooAdmin(verified);
+      } catch {
+        if (seq !== adminCheckSeqRef.current) return;
+        isTwikooAdminRef.current = false;
+        setIsTwikooAdmin(false);
+      }
+    },
+    [configuredEnvId, isConfigured]
+  );
 
   const syncedNick = currentUser
     ? (currentUser.nickname || currentUser.username || "").trim()
@@ -430,6 +570,18 @@ export const FeedbackPanel: React.FC<FeedbackPanelProps> = ({
     try {
       enhanceTwikooTextareas(root);
       enhanceTwikooSelects(root);
+      markTwikooDeleteButtons(root, isTwikooAdminRef.current);
+
+      const panelPresent = Boolean(root.querySelector(".tk-admin .tk-panel"));
+      const currentToken = readTwikooAccessToken();
+      if (
+        panelPresent !== lastPanelPresentRef.current ||
+        currentToken !== lastCheckedTokenRef.current
+      ) {
+        lastPanelPresentRef.current = panelPresent;
+        void verifyTwikooAdminStatus(panelPresent && !isTwikooAdminRef.current);
+      }
+
       if (!currentUser) return;
 
       const currentAvatar = currentUser.avatarUrl
@@ -490,7 +642,7 @@ export const FeedbackPanel: React.FC<FeedbackPanelProps> = ({
       observerRef.current?.takeRecords();
       isMutatingDomRef.current = false;
     }
-  }, [currentUser]);
+  }, [currentUser, verifyTwikooAdminStatus]);
 
   useEffect(() => {
     if (!isActive || mountedKeyRef.current === userSyncKey) return;
@@ -543,6 +695,7 @@ export const FeedbackPanel: React.FC<FeedbackPanelProps> = ({
           onCommentLoaded: () => {
             if (!cancelled) {
               requestAnimationFrame(() => syncDomWithLoggedInUser());
+              void verifyTwikooAdminStatus();
             }
           },
         });
@@ -550,6 +703,7 @@ export const FeedbackPanel: React.FC<FeedbackPanelProps> = ({
         if (!cancelled) {
           mountedKeyRef.current = userSyncKey;
           requestAnimationFrame(() => syncDomWithLoggedInUser());
+          void verifyTwikooAdminStatus(true);
         }
       } catch (err) {
         if (!cancelled) {
@@ -575,6 +729,7 @@ export const FeedbackPanel: React.FC<FeedbackPanelProps> = ({
     configuredEnvId,
     isConfigured,
     syncDomWithLoggedInUser,
+    verifyTwikooAdminStatus,
   ]);
 
   useEffect(() => {
@@ -591,10 +746,31 @@ export const FeedbackPanel: React.FC<FeedbackPanelProps> = ({
 
     const handleInteractiveSync = (e: MouseEvent) => {
       const targetEl = e.target as Element | null;
+      if (targetEl?.closest(".tk-panel-logout")) {
+        adminCheckSeqRef.current += 1;
+        lastCheckedTokenRef.current = "";
+        isTwikooAdminRef.current = false;
+        setIsTwikooAdmin(false);
+        window.setTimeout(() => {
+          void verifyTwikooAdminStatus(true);
+        }, 120);
+        return;
+      }
       if (!targetEl?.closest(".OwO-item, .tk-cancel, .tk-send, .tk-action-link")) {
         return;
       }
-      requestAnimationFrame(() => enhanceTwikooTextareas(root));
+      requestAnimationFrame(() => {
+        enhanceTwikooTextareas(root);
+        markTwikooDeleteButtons(root, isTwikooAdminRef.current);
+      });
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === TWIKOO_ACCESS_TOKEN_KEY || e.key === null) {
+        void verifyTwikooAdminStatus(true);
+      }
+    };
+    const handleWindowFocus = () => {
+      void verifyTwikooAdminStatus(true);
     };
     const handleDocumentClick = (e: MouseEvent) => {
       const targetEl = e.target as Element | null;
@@ -615,7 +791,11 @@ export const FeedbackPanel: React.FC<FeedbackPanelProps> = ({
         });
     };
 
+    void verifyTwikooAdminStatus(true);
+
     root.addEventListener("click", handleInteractiveSync);
+    window.addEventListener("storage", handleStorage);
+    window.addEventListener("focus", handleWindowFocus);
     document.addEventListener("click", handleDocumentClick);
     document.addEventListener("keydown", handleEscape);
 
@@ -625,16 +805,36 @@ export const FeedbackPanel: React.FC<FeedbackPanelProps> = ({
         observerRef.current = null;
       }
       root.removeEventListener("click", handleInteractiveSync);
+      window.removeEventListener("storage", handleStorage);
+      window.removeEventListener("focus", handleWindowFocus);
       document.removeEventListener("click", handleDocumentClick);
       document.removeEventListener("keydown", handleEscape);
     };
-  }, [isActive, syncDomWithLoggedInUser]);
+  }, [isActive, syncDomWithLoggedInUser, verifyTwikooAdminStatus]);
 
-  // Twikoo invokes native window.confirm() on delete, which sandboxed iframes silently block (returning false).
-  // Intercept delete buttons in capture phase and confirm via an in-app glass dialog before triggering Twikoo's handler.
+  // Block Twikoo user self-delete trash buttons unconditionally and gate admin delete buttons strictly
+  // behind verified Twikoo admin sessions. For verified admins, replace native window.confirm() with our glass dialog.
   useEffect(() => {
     const root = containerRef.current;
     if (!root || !isActive) return;
+
+    const shouldBlockButton = (btn: HTMLButtonElement): boolean => {
+      if (isTwikooUserTrashButton(btn)) return true;
+      if (isTwikooAdminDeleteButton(btn) && !isTwikooAdminRef.current) return true;
+      return false;
+    };
+
+    const handleCapturePointerOrKey = (e: Event) => {
+      const targetEl = e.target as Element | null;
+      const btn = targetEl?.closest("button") as HTMLButtonElement | null;
+      if (!btn || !shouldBlockButton(btn)) return;
+      if (e.type === "keydown") {
+        const key = (e as KeyboardEvent).key;
+        if (key !== "Enter" && key !== " ") return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+    };
 
     const handleCaptureClick = (e: MouseEvent) => {
       if (!e.isTrusted) return;
@@ -642,28 +842,13 @@ export const FeedbackPanel: React.FC<FeedbackPanelProps> = ({
       const btn = targetEl?.closest("button") as HTMLButtonElement | null;
       if (!btn) return;
 
-      const label = (btn.textContent ?? "").trim();
-      const isAdminOrInlineDelete =
-        Boolean(btn.closest(".tk-admin-actions, .tk-actions")) &&
-        (label === "删除" || label.toLowerCase() === "delete");
-
-      const isActionTrashDelete =
-        Boolean(btn.closest(".tk-action")) &&
-        btn.classList.contains("tk-action-link") &&
-        Boolean(btn.querySelector('svg[viewBox="0 0 448 512"]'));
-
-      const isUserAdmin =
-        Boolean(root.querySelector(".tk-admin")) ||
-        Boolean(window.localStorage.getItem("twikoo_token")) ||
-        currentUser?.role === "admin";
-
-      if (!isUserAdmin) {
+      if (shouldBlockButton(btn)) {
         e.preventDefault();
         e.stopPropagation();
         return;
       }
 
-      if (!isAdminOrInlineDelete && !isActionTrashDelete) return;
+      if (!isTwikooAdminDeleteButton(btn)) return;
 
       e.preventDefault();
       e.stopPropagation();
@@ -678,8 +863,14 @@ export const FeedbackPanel: React.FC<FeedbackPanelProps> = ({
       setDeleteConfirmOpen(true);
     };
 
+    root.addEventListener("pointerdown", handleCapturePointerOrKey, true);
+    root.addEventListener("mousedown", handleCapturePointerOrKey, true);
+    root.addEventListener("keydown", handleCapturePointerOrKey, true);
     root.addEventListener("click", handleCaptureClick, true);
     return () => {
+      root.removeEventListener("pointerdown", handleCapturePointerOrKey, true);
+      root.removeEventListener("mousedown", handleCapturePointerOrKey, true);
+      root.removeEventListener("keydown", handleCapturePointerOrKey, true);
       root.removeEventListener("click", handleCaptureClick, true);
     };
   }, [isActive]);
@@ -787,7 +978,9 @@ export const FeedbackPanel: React.FC<FeedbackPanelProps> = ({
 
         {/* Seamless Twikoo Container (no outer border or card background) */}
         <div
-          className={`vc-twikoo-theme ${hideMetaInputs ? "vc-hide-meta" : ""}`}
+          className={`vc-twikoo-theme ${hideMetaInputs ? "vc-hide-meta" : ""} ${
+            isTwikooAdmin ? "vc-twikoo-is-admin" : ""
+          }`}
         >
           <div ref={containerRef} id="twikoo-feedback-root" />
         </div>

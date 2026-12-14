@@ -129,20 +129,50 @@ html.dark .am-glass-capsule {
 /* Translucent Structural Glass Card / Section */
 .am-glass-card {
   @apply backdrop-blur-[28px] backdrop-saturate-[190%];
-  background: rgba(255, 255, 255, 0.44);
-  border: 1px solid rgba(255, 255, 255, 0.65);
-  box-shadow:
-    0 4px 20px rgba(0, 0, 0, 0.03),
-    inset 0 1px 0 rgba(255, 255, 255, 0.78);
+  background: rgba(255, 255, 255, 0.48);
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.035);
 }
 
 html.dark .am-glass-card {
   @apply backdrop-blur-[28px] backdrop-saturate-[190%];
+  background: rgba(44, 44, 48, 0.46);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.24);
+}
+
+@media (max-width: 1023px) {
+  .am-mobile-flat {
+    background: transparent !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  .am-mobile-flat-divider {
+    border-top: 1px solid rgba(0, 0, 0, 0.08) !important;
+  }
+
+  html.dark .am-mobile-flat-divider {
+    border-top: 1px solid rgba(255, 255, 255, 0.1) !important;
+  }
+}
+
+/* Theme-matched Empty / Placeholder Card with uniform 4-sided 1px border */
+.am-glass-empty {
+  @apply backdrop-blur-[28px] backdrop-saturate-[190%];
+  background: rgba(255, 255, 255, 0.44);
+  border: 1px solid rgba(0, 0, 0, 0.09);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.03);
+}
+
+html.dark .am-glass-empty {
+  @apply backdrop-blur-[28px] backdrop-saturate-[190%];
   background: rgba(44, 44, 48, 0.44);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow:
-    0 6px 24px rgba(0, 0, 0, 0.24),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.22);
 }
 
 /* Frosted Glass Popover / Dropdown Menu (Apple Music exact style) */
@@ -207,6 +237,67 @@ html.dark .am-glass-input:focus-within {
   border-color: rgba(255, 255, 255, 0.24);
   box-shadow: none;
   outline: none;
+}
+
+/* Fused Input + Confirm Button Bar (Unified 36px height & 12px radius) */
+.am-glass-input-group {
+  display: flex;
+  align-items: stretch;
+  height: 36px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.05);
+  box-shadow: inset 0 0 0 0.5px transparent;
+  transition: box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.am-glass-input-group:hover {
+  background: rgba(0, 0, 0, 0.075);
+}
+
+.am-glass-input-group:focus-within {
+  background: rgba(0, 0, 0, 0.085);
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.2);
+}
+
+html.dark .am-glass-input-group {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+html.dark .am-glass-input-group:hover {
+  background: rgba(255, 255, 255, 0.11);
+}
+
+html.dark .am-glass-input-group:focus-within {
+  background: rgba(255, 255, 255, 0.13);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.26);
+}
+
+.am-glass-input-group-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  border: none;
+  border-radius: 0;
+  margin: 0;
+  background: #1d1d1f;
+  color: #ffffff;
+  transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.am-glass-input-group-btn:hover:not(:disabled) {
+  background: #000000;
+}
+
+html.dark .am-glass-input-group-btn {
+  background: #f5f5f7;
+  color: #1d1d1f;
+}
+
+html.dark .am-glass-input-group-btn:hover:not(:disabled) {
+  background: #ffffff;
 }
 
 textarea.am-glass-input::-webkit-resizer {
@@ -545,6 +636,17 @@ html.dark .vc-twikoo-theme .twikoo {
 .vc-twikoo-theme .twikoo .tk-comments-container .tk-actions {
   margin-left: 0;
   white-space: nowrap;
+}
+
+/* Permanently hide Twikoo ordinary-user self-delete trash button (admins delete via admin controls) */
+.vc-twikoo-theme .twikoo [data-vc-user-trash="true"],
+.vc-twikoo-theme .twikoo .tk-action .tk-action-link:has(svg[viewBox*="448"]),
+.vc-twikoo-theme .twikoo .tk-action .tk-action-link:has(svg[viewbox*="448"]),
+/* Hide inline admin actions & delete buttons unless logged in as Twikoo admin */
+.vc-twikoo-theme:not(.vc-twikoo-is-admin) .twikoo [data-vc-delete-btn="true"],
+.vc-twikoo-theme:not(.vc-twikoo-is-admin) .twikoo .tk-comments-container .tk-actions {
+  display: none !important;
+  pointer-events: none !important;
 }
 
 .vc-twikoo-theme .twikoo .tk-comments-container .tk-action {
@@ -2304,10 +2406,138 @@ html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-admin-config-desc {
   margin-top: 20px !important;
 }
 
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-input--group,
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .el-input-group,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-input--group,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .el-input-group {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: stretch !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: 40px !important;
+  min-height: 40px !important;
+  max-height: 40px !important;
+  box-sizing: border-box !important;
+  border: none !important;
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.14) !important;
+  border-radius: 12px !important;
+  overflow: hidden !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-input--group:focus-within,
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .el-input-group:focus-within,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-input--group:focus-within,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .el-input-group:focus-within {
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.28) !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-input--group,
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-login .el-input-group,
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-input--group,
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-regist .el-input-group {
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16) !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-input--group:focus-within,
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-login .el-input-group:focus-within,
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-input--group:focus-within,
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-regist .el-input-group:focus-within {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.32) !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-input:not(.tk-textarea) .tk-input__inner,
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .el-input__inner,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-input:not(.tk-textarea) .tk-input__inner,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .el-input__inner {
+  flex: 1 1 0% !important;
+  min-width: 0 !important;
+  height: 40px !important;
+  min-height: 40px !important;
+  line-height: 40px !important;
+  padding: 0 14px !important;
+  margin: 0 !important;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-sizing: border-box !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-input-group__prepend,
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .el-input-group__prepend,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-input-group__prepend,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .el-input-group__prepend {
+  flex: 0 0 auto !important;
+  align-self: stretch !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  height: 40px !important;
+  min-height: 40px !important;
+  line-height: 40px !important;
+  padding: 0 14px !important;
+  margin: 0 !important;
+  border: none !important;
+  border-right: 0.5px solid rgba(0, 0, 0, 0.08) !important;
+  border-radius: 0 !important;
+  box-sizing: border-box !important;
+}
+
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-input-group__prepend,
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-login .el-input-group__prepend,
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-input-group__prepend,
+html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-regist .el-input-group__prepend {
+  border-right-color: rgba(255, 255, 255, 0.1) !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-input-group__append,
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .el-input-group__append,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-input-group__append,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .el-input-group__append {
+  flex: 0 0 auto !important;
+  align-self: stretch !important;
+  display: flex !important;
+  align-items: stretch !important;
+  height: 40px !important;
+  min-height: 40px !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+  border-left: none !important;
+  background: transparent !important;
+  border-radius: 0 !important;
+  box-sizing: border-box !important;
+}
+
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-input-group__append .tk-button,
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .el-input-group__append .el-button,
+.vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-input-group__append .el-button,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-input-group__append .tk-button,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .el-input-group__append .el-button,
+.vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-input-group__append .el-button {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  min-width: 84px !important;
+  height: 40px !important;
+  min-height: 40px !important;
+  line-height: 40px !important;
+  margin: 0 !important;
+  padding: 0 22px !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  box-sizing: border-box !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+}
+
 .vc-twikoo-theme .twikoo .tk-admin .tk-regist-button,
 .vc-twikoo-theme .twikoo .tk-admin .tk-login .tk-button,
 .vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-button {
   min-width: 112px;
+  height: 40px !important;
+  border-radius: 12px !important;
   background: #1d1d1f !important;
   border-color: #1d1d1f !important;
   color: #ffffff !important;

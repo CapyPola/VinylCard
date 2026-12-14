@@ -311,7 +311,7 @@ export function AppleGlassSelect<T extends string | number>({
               ? "h-7 rounded-lg px-2.5 text-[11px] font-medium"
               : size === "sm"
                 ? "h-8 rounded-xl px-3 text-xs font-medium"
-                : "h-[38px] rounded-xl px-3.5 text-sm font-medium"
+                : "h-9 rounded-xl px-3.5 text-sm font-medium"
           }`}
         >
           <div className="min-w-0 flex-1 truncate">

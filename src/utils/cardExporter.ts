@@ -521,8 +521,7 @@ function renderFrontBodyFace(
 
   mCtx.font = `400 ${8.2 * awardsScale * scale}px ${awardsFont}`;
   const awardWrapped = awards.map((item) => {
-    const clean = item.trim().replace(/^[·•\-]\s*/, "");
-    return wrapMixedText(mCtx, clean, contentW - 9 * scale);
+    return wrapMixedText(mCtx, item.trim(), contentW);
   });
   const awardLineH = 11.5 * awardsScale * scale;
 
@@ -544,8 +543,7 @@ function renderFrontBodyFace(
 
   mCtx.font = `400 ${8.2 * characteristicsScale * scale}px ${characteristicsFont}`;
   const charWrapped = characteristics.map((p) => {
-    const clean = p.trim().replace(/^[·•\-]\s*/, "");
-    return wrapMixedText(mCtx, clean, contentW - 9 * scale);
+    return wrapMixedText(mCtx, p.trim(), contentW);
   });
   const charLineH = 11.5 * characteristicsScale * scale;
 
@@ -801,13 +799,11 @@ function renderFrontBodyFace(
         curY += subTotal;
 
         awardWrapped.forEach((lines, aIdx) => {
-          ctx.font = `700 ${8.2 * awardsScale * scale}px ${awardsFont}`;
-          ctx.fillText("·", originX + padX, curY + awardLineH / 2);
           ctx.font = `400 ${8.2 * awardsScale * scale}px ${awardsFont}`;
           lines.forEach((line, lIdx) => {
             ctx.fillText(
               line,
-              originX + padX + 9 * scale,
+              originX + padX,
               curY + lIdx * awardLineH + awardLineH / 2
             );
           });
@@ -919,13 +915,11 @@ function renderFrontBodyFace(
         curY += subTotal;
 
         charWrapped.forEach((lines, pIdx) => {
-          ctx.font = `700 ${8.2 * characteristicsScale * scale}px ${characteristicsFont}`;
-          ctx.fillText("·", originX + padX, curY + charLineH / 2);
           ctx.font = `400 ${8.2 * characteristicsScale * scale}px ${characteristicsFont}`;
           lines.forEach((line, lIdx) => {
             ctx.fillText(
               line,
-              originX + padX + 9 * scale,
+              originX + padX,
               curY + lIdx * charLineH + charLineH / 2
             );
           });
@@ -1499,15 +1493,13 @@ function renderCdFrontBodyFace(
 
   mCtx.font = `400 ${7 * awardsScale * scale}px ${awardsFont}`;
   const awardWrapped = awards.map((item) => {
-    const clean = item.trim().replace(/^[·•\-]\s*/, "");
-    return wrapMixedText(mCtx, clean, contentW - 7 * scale);
+    return wrapMixedText(mCtx, item.trim(), contentW);
   });
   const awardLineH = 9.5 * awardsScale * scale;
 
   mCtx.font = `400 ${7 * characteristicsScale * scale}px ${characteristicsFont}`;
   const charWrapped = characteristics.map((para) => {
-    const clean = para.trim().replace(/^[·•\-]\s*/, "");
-    return wrapMixedText(mCtx, clean, contentW - 7 * scale);
+    return wrapMixedText(mCtx, para.trim(), contentW);
   });
   const charLineH = 9.5 * characteristicsScale * scale;
 
@@ -1796,11 +1788,9 @@ function renderCdFrontBodyFace(
         curY += subTotal;
 
         awardWrapped.forEach((lines, aIdx) => {
-          ctx.font = `700 ${7 * awardsScale * scale}px ${awardsFont}`;
-          ctx.fillText("·", originX + padX, curY + awardLineH / 2);
           ctx.font = `400 ${7 * awardsScale * scale}px ${awardsFont}`;
           lines.forEach((line, lIdx) => {
-            ctx.fillText(line, originX + padX + 7 * scale, curY + lIdx * awardLineH + awardLineH / 2);
+            ctx.fillText(line, originX + padX, curY + lIdx * awardLineH + awardLineH / 2);
           });
           curY += lines.length * awardLineH;
           if (aIdx < awardWrapped.length - 1) curY += 2 * scale;
@@ -1820,11 +1810,9 @@ function renderCdFrontBodyFace(
         curY += subTotal;
 
         charWrapped.forEach((lines, cIdx) => {
-          ctx.font = `700 ${7 * characteristicsScale * scale}px ${characteristicsFont}`;
-          ctx.fillText("·", originX + padX, curY + charLineH / 2);
           ctx.font = `400 ${7 * characteristicsScale * scale}px ${characteristicsFont}`;
           lines.forEach((line, lIdx) => {
-            ctx.fillText(line, originX + padX + 7 * scale, curY + lIdx * charLineH + charLineH / 2);
+            ctx.fillText(line, originX + padX, curY + lIdx * charLineH + charLineH / 2);
           });
           curY += lines.length * charLineH;
           if (cIdx < charWrapped.length - 1) curY += 2 * scale;
