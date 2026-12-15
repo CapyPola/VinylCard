@@ -9,6 +9,7 @@ import {
   resolveShowSpineText,
   resolveSpineDisplayMode,
   resolveSpineTextColor,
+  type CardTextAlign,
   type CardTextModuleId,
   type VinylCardData,
 } from "../types/card";
@@ -242,6 +243,14 @@ function sanitizeImportedCard(raw: Partial<VinylCardData>): VinylCardData {
     moduleFontSizes:
       raw.moduleFontSizes && typeof raw.moduleFontSizes === "object"
         ? raw.moduleFontSizes
+        : {},
+    moduleTextAligns:
+      raw.moduleTextAligns && typeof raw.moduleTextAligns === "object"
+        ? Object.fromEntries(
+            Object.entries(raw.moduleTextAligns).filter(
+              ([, v]) => v === "left" || v === "center" || v === "right" || v === "justify"
+            )
+          ) as Partial<Record<CardTextModuleId, CardTextAlign>>
         : {},
     coverShadow: resolveCoverShadowStrength(raw.coverShadow),
     showCropMarks: Boolean(raw.showCropMarks),

@@ -14,12 +14,17 @@ import {
   Download,
   Eye,
   FileJson,
+  FileText,
   FolderOpen,
   KeyRound,
+  Loader2,
   LogOut,
   Mail,
   MailOpen,
+  Pencil,
   PenLine,
+  Plus,
+  RefreshCw,
   Settings2,
   ShieldAlert,
   ShieldCheck,
@@ -44,10 +49,18 @@ import {
   type SystemNotificationMessage,
   type UserProfile,
 } from "../types/user";
-import { formatUploadDateTime } from "../utils/userLibraryStore";
 import {
+  dedupeNotifications,
+  formatUploadDateTime,
+} from "../utils/userLibraryStore";
+import {
+  createAdminRelease,
+  deleteAdminRelease,
+  fetchReleases,
+  updateAdminRelease,
   updateDbPassword,
   updateDbProfile,
+  type ReleaseUpdateEntry,
 } from "../utils/dbApiClient";
 import {
   validateEmailFormat,
@@ -60,6 +73,7 @@ import { DatabaseAdminPanel } from "./DatabaseAdminPanel";
 import { FluidSegmentedControl } from "./FluidSegmentedControl";
 import { GlassSwitch } from "./GlassSwitch";
 import { GlassTextarea } from "./GlassTextarea";
+import { MarkdownRenderer } from "./MarkdownRenderer";
 import { UserAvatarSquare } from "./UserAvatarSquare";
 import { UserTitleBadge } from "./UserTitleBadge";
 import {
@@ -77,6 +91,7 @@ type UserCenterSection =
   | "security"
   | "cards"
   | "moderation"
+  | "releases"
   | "database";
 
 interface UserCenterPanelProps {
@@ -97,6 +112,7 @@ interface UserCenterPanelProps {
   onLoadCard: (card: VinylCardData) => void;
   onExportLibrary: () => void;
   onShowNotice: (type: "info" | "error" | "success", message: string) => void;
+  onReleaseUpdated?: () => void;
 }
 
 const ADMIN_REVIEW_PRESETS: Array<{
@@ -333,6 +349,7 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
   onLoadCard,
   onExportLibrary,
   onShowNotice,
+  onReleaseUpdated,
 }) => {
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const isAdmin = user.role === "admin";
@@ -343,9 +360,14 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
     [reviewEntries]
   );
 
+  const dedupedNotifications = useMemo(
+    () => dedupeNotifications(notifications, user),
+    [notifications, user]
+  );
+
   const sortedNotifications = useMemo(
-    () => [...notifications].sort((a, b) => b.createdAt - a.createdAt),
-    [notifications]
+    () => [...dedupedNotifications].sort((a, b) => b.createdAt - a.createdAt),
+    [dedupedNotifications]
   );
   const unreadNotificationCount = useMemo(
     () => sortedNotifications.filter((n) => !n.read).length,
@@ -360,7 +382,7 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
   const [activeSection, setActiveSection] = useState<UserCenterSection>(() => {
     if (
       isAdmin &&
-      (notifications.some((n) => !n.read) ||
+      (dedupeNotifications(notifications, user).some((n) => !n.read) ||
         reviewEntries.some((e) => (e.reviewStatus ?? "approved") === "pending"))
     ) {
       return "notifications";
@@ -401,12 +423,126 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
   const [confirmNewPw, setConfirmNewPw] = useState("");
   const [pwError, setPwError] = useState<string | null>(null);
 
+  // Admin Release Update Markdown CMS state
+  const [releasesList, setReleasesList] = useState<ReleaseUpdateEntry[]>([]);
+  const [releasesLoading, setReleasesLoading] = useState(false);
+  const [releaseBusy, setReleaseBusy] = useState(false);
+  const [editingReleaseId, setEditingReleaseId] = useState<string | null>(null);
+  const [releaseVersion, setReleaseVersion] = useState("");
+  const [releaseTitle, setReleaseTitle] = useState("");
+  const [releaseSummary, setReleaseSummary] = useState("");
+  const [releaseContentMd, setReleaseContentMd] = useState("");
+  const [releaseEditorMode, setReleaseEditorMode] = useState<"edit" | "preview">("edit");
+  const [pendingDeleteReleaseId, setPendingDeleteReleaseId] = useState<string | null>(null);
+
+  const loadAdminReleases = async () => {
+    setReleasesLoading(true);
+    try {
+      const res = await fetchReleases();
+      setReleasesList(res.releases || []);
+    } catch (err) {
+      onShowNotice(
+        "error",
+        err instanceof Error ? err.message : "读取版本更新记录失败"
+      );
+    } finally {
+      setReleasesLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (isAdmin && activeSection === "releases") {
+      void loadAdminReleases();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin, activeSection]);
+
+  const resetReleaseForm = () => {
+    setEditingReleaseId(null);
+    setReleaseVersion("");
+    setReleaseTitle("");
+    setReleaseSummary("");
+    setReleaseContentMd("");
+    setReleaseEditorMode("edit");
+  };
+
+  const handleEditRelease = (item: ReleaseUpdateEntry) => {
+    setEditingReleaseId(item.id);
+    setReleaseVersion(item.version);
+    setReleaseTitle(item.title);
+    setReleaseSummary(item.summary);
+    setReleaseContentMd(item.contentMd);
+    setReleaseEditorMode("edit");
+  };
+
+  const handleSubmitRelease = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const version = releaseVersion.trim();
+    const title = releaseTitle.trim();
+    const summary = releaseSummary.trim();
+    const contentMd = releaseContentMd.trim();
+    if (!version || !title || !contentMd) {
+      onShowNotice("error", "请填写版本号、更新标题与 Markdown 更新内容");
+      return;
+    }
+    setReleaseBusy(true);
+    try {
+      if (editingReleaseId) {
+        await updateAdminRelease(editingReleaseId, {
+          version,
+          title,
+          summary,
+          contentMd,
+        });
+        onShowNotice("success", `版本 ${version} 更新说明已保存并同步`);
+      } else {
+        await createAdminRelease({
+          version,
+          title,
+          summary,
+          contentMd,
+        });
+        onShowNotice("success", `已发布新版本 ${version} 更新说明，全站用户立即可见`);
+      }
+      resetReleaseForm();
+      await loadAdminReleases();
+      onReleaseUpdated?.();
+    } catch (err) {
+      onShowNotice("error", err instanceof Error ? err.message : "保存版本更新失败");
+    } finally {
+      setReleaseBusy(false);
+    }
+  };
+
+  const handleConfirmDeleteRelease = async (id: string) => {
+    setReleaseBusy(true);
+    try {
+      await deleteAdminRelease(id);
+      if (editingReleaseId === id) {
+        resetReleaseForm();
+      }
+      setPendingDeleteReleaseId(null);
+      await loadAdminReleases();
+      onReleaseUpdated?.();
+      onShowNotice("info", "已删除该条版本更新记录");
+    } catch (err) {
+      onShowNotice("error", err instanceof Error ? err.message : "删除版本更新失败");
+    } finally {
+      setReleaseBusy(false);
+    }
+  };
+
   useEffect(() => {
     setNicknameDraft(user.nickname ?? "");
     setEmailDraft(user.email ?? "");
     setBioDraft(user.bio ?? "");
     setAvatarUrlDraft(user.avatarUrl ?? "");
-    if (!isAdmin && (activeSection === "moderation" || activeSection === "database")) {
+    if (
+      !isAdmin &&
+      (activeSection === "moderation" ||
+        activeSection === "releases" ||
+        activeSection === "database")
+    ) {
       setActiveSection("profile");
     }
     if (!isAdmin && mailFilter === "review") {
@@ -726,7 +862,10 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                   { value: "security", label: "账号安全" },
                   { value: "cards", label: `我的近期卡片 (${savedCards.length})` },
                   ...(isAdmin
-                    ? [{ value: "database" as const, label: "数据库管理" }]
+                    ? [
+                        { value: "releases" as const, label: "版本更新" },
+                        { value: "database" as const, label: "数据库管理" },
+                      ]
                     : []),
                 ]}
                 className="w-full"
@@ -791,7 +930,10 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                   { value: "security", label: "账号安全" },
                   { value: "cards", label: `我的近期卡片 (${savedCards.length})` },
                   ...(isAdmin
-                    ? [{ value: "database" as const, label: "数据库管理" }]
+                    ? [
+                        { value: "releases" as const, label: "版本更新" },
+                        { value: "database" as const, label: "数据库管理" },
+                      ]
                     : []),
                 ]}
               />
@@ -2296,6 +2438,278 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                     </div>
                   );
                 })()}
+              </div>
+            )}
+
+            {activeSection === "releases" && isAdmin && (
+              <div className="space-y-5">
+                <div className="am-glass-card rounded-3xl p-5 sm:p-6">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="flex items-center gap-2 text-sm font-bold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        <FileText className="h-4 w-4 text-[#007AFF] dark:text-[#64D2FF]" />
+                        <span>
+                          {editingReleaseId ? "编辑版本更新文章" : "发布版本更新文章"}
+                        </span>
+                      </h3>
+                      <p className="mt-0.5 text-xs text-[#6E6E73] dark:text-[#98989D]">
+                        支持 Markdown 格式书写与即时预览，保存后将持久化至数据库，供所有用户在新手指南「版本更新说明」中随时查阅。
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <FluidSegmentedControl<"edit" | "preview">
+                        ariaLabel="切换 Markdown 编辑或预览"
+                        size="sm"
+                        shape="rounded"
+                        layout="auto"
+                        value={releaseEditorMode}
+                        onChange={setReleaseEditorMode}
+                        options={[
+                          { value: "edit", label: "编辑内容" },
+                          { value: "preview", label: "实时预览" },
+                        ]}
+                      />
+                    </div>
+                  </div>
+
+                  <form onSubmit={handleSubmitRelease} className="mt-4 space-y-3.5">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <div>
+                        <label className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+                          版本号
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          maxLength={40}
+                          value={releaseVersion}
+                          onChange={(e) => setReleaseVersion(e.target.value)}
+                          placeholder="例如 v2.4.1"
+                          className="am-glass-input w-full rounded-xl px-3 py-2 font-mono text-xs"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+                          更新标题
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          maxLength={120}
+                          value={releaseTitle}
+                          onChange={(e) => setReleaseTitle(e.target.value)}
+                          placeholder="例如：排版一致性与社区体验升级"
+                          className="am-glass-input w-full rounded-xl px-3 py-2 text-xs"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+                        简略摘要（显示在教程页面折叠标签中）
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={300}
+                        value={releaseSummary}
+                        onChange={(e) => setReleaseSummary(e.target.value)}
+                        placeholder="用一两句话概括本次核心改动，未填则显示默认引导语"
+                        className="am-glass-input w-full rounded-xl px-3 py-2 text-xs"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                        <label className="text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
+                          更新正文（支持 Markdown：# 标题、- 列表、**加粗**、`代码`、[链接](https://...)）
+                        </label>
+                        {releaseEditorMode === "edit" && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            {[
+                              { label: "小节", snippet: "\n## 新增功能\n" },
+                              { label: "列表", snippet: "\n- " },
+                              { label: "加粗", snippet: "**重点说明**" },
+                              { label: "代码", snippet: "`示例`" },
+                              { label: "链接", snippet: "[查看详情](https://example.com)" },
+                            ].map((btn) => (
+                              <button
+                                key={btn.label}
+                                type="button"
+                                onClick={() =>
+                                  setReleaseContentMd((prev) => `${prev}${btn.snippet}`)
+                                }
+                                className="rounded-lg bg-black/[0.05] px-2 py-0.5 text-[11px] font-medium text-[#3A3A3C] transition-colors hover:bg-black/[0.09] dark:bg-white/[0.08] dark:text-[#D1D1D6] dark:hover:bg-white/[0.14]"
+                              >
+                                + {btn.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {releaseEditorMode === "edit" ? (
+                        <textarea
+                          rows={10}
+                          required
+                          value={releaseContentMd}
+                          onChange={(e) => setReleaseContentMd(e.target.value)}
+                          placeholder={
+                            "### 本次更新内容\n- **新特性**：描述具体改进细节\n- **问题修复**：修复已知排版或交互问题"
+                          }
+                          className="am-glass-input vc-db-scrollbar w-full rounded-2xl px-3.5 py-3 font-mono text-xs leading-relaxed"
+                        />
+                      ) : (
+                        <div className="vc-db-scrollbar min-h-[220px] max-h-[380px] overflow-y-auto rounded-2xl border border-black/[0.08] bg-white/55 p-4 dark:border-white/[0.1] dark:bg-black/25">
+                          {releaseContentMd.trim() ? (
+                            <MarkdownRenderer content={releaseContentMd} />
+                          ) : (
+                            <div className="py-10 text-center text-xs text-[#86868B]">
+                              暂无 Markdown 正文内容，请切回「编辑内容」开始输入
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                      {editingReleaseId && (
+                        <button
+                          type="button"
+                          onClick={resetReleaseForm}
+                          className="am-glass-btn rounded-full px-4 py-1.5 text-xs font-medium"
+                        >
+                          取消编辑
+                        </button>
+                      )}
+                      <button
+                        type="submit"
+                        disabled={releaseBusy}
+                        className="am-glass-btn-contrast inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs font-semibold disabled:opacity-50"
+                      >
+                        {releaseBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Plus className="h-3.5 w-3.5" />
+                        )}
+                        <span>
+                          {editingReleaseId ? "保存版本修改" : "发布版本更新"}
+                        </span>
+                      </button>
+                    </div>
+                  </form>
+                </div>
+
+                {/* Published Releases List */}
+                <div className="am-glass-card rounded-3xl p-5 sm:p-6">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-sm font-bold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                      已发布版本记录 ({releasesList.length})
+                    </h4>
+                    <button
+                      type="button"
+                      disabled={releasesLoading}
+                      onClick={() => void loadAdminReleases()}
+                      className="am-glass-btn inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 ${releasesLoading ? "animate-spin" : ""}`}
+                      />
+                      <span>刷新</span>
+                    </button>
+                  </div>
+
+                  {releasesLoading && releasesList.length === 0 ? (
+                    <div className="flex items-center justify-center gap-2 py-10 text-xs text-[#6E6E73] dark:text-[#98989D]">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>正在加载版本更新文章…</span>
+                    </div>
+                  ) : releasesList.length === 0 ? (
+                    <div className="py-10 text-center text-xs text-[#86868B] dark:text-[#636366]">
+                      暂未发布版本更新文章，请在上方表单新建第一篇发布说明
+                    </div>
+                  ) : (
+                    <div className="mt-3.5 space-y-3">
+                      {releasesList.map((item, idx) => (
+                        <div
+                          key={item.id}
+                          className="rounded-2xl border border-black/[0.07] bg-white/45 p-4 dark:border-white/[0.09] dark:bg-white/[0.04]"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="inline-flex items-center rounded-full bg-[#007AFF]/12 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#007AFF] tabular-nums dark:bg-[#0A84FF]/20 dark:text-[#64D2FF]">
+                                  {item.version}
+                                </span>
+                                {idx === 0 && (
+                                  <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300">
+                                    当前展示
+                                  </span>
+                                )}
+                                <h5 className="text-sm font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                  {item.title}
+                                </h5>
+                              </div>
+                              {item.summary && (
+                                <p className="mt-1.5 text-xs leading-relaxed text-[#6E6E73] dark:text-[#98989D]">
+                                  {item.summary}
+                                </p>
+                              )}
+                              <div className="mt-1.5 text-[11px] text-[#86868B] tabular-nums dark:text-[#8E8E93]">
+                                发布于 {formatUploadDateTime(item.publishedAt)} · 作者{" "}
+                                {item.authorName}
+                              </div>
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleEditRelease(item)}
+                                className="am-glass-btn inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium"
+                              >
+                                <Pencil className="h-3 w-3" />
+                                <span>编辑</span>
+                              </button>
+                              {pendingDeleteReleaseId === item.id ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={releaseBusy}
+                                    onClick={() =>
+                                      void handleConfirmDeleteRelease(item.id)
+                                    }
+                                    className="rounded-full bg-red-600 px-3 py-1 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+                                  >
+                                    确认删除
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setPendingDeleteReleaseId(null)}
+                                    className="am-glass-btn rounded-full px-2.5 py-1 text-xs"
+                                  >
+                                    取消
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setPendingDeleteReleaseId(item.id)}
+                                  className="am-glass-btn inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium text-red-600 hover:bg-red-500/10 dark:text-red-400"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                  <span>删除</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="mt-3 border-t border-black/[0.06] pt-3 dark:border-white/[0.08]">
+                            <MarkdownRenderer content={item.contentMd} />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 

@@ -792,6 +792,29 @@ const ADMIN_TABLE_SCHEMAS: Record<string, AdminTableSchema> = {
     allowEdit: false,
     allowDelete: true,
   },
+  version_updates: {
+    label: "版本更新文章",
+    description: "平台发布的版本更新说明与 Markdown 详细更新日志",
+    primaryKey: ["id"],
+    columns: [
+      "id",
+      "version",
+      "title",
+      "summary",
+      "content_md",
+      "author_id",
+      "author_name",
+      "published_at",
+      "updated_at",
+    ],
+    readonlyColumns: ["id"],
+    integerColumns: ["published_at", "updated_at"],
+    searchColumns: ["id", "version", "title", "summary", "content_md", "author_name"],
+    orderBy: "published_at DESC",
+    allowCreate: true,
+    allowEdit: true,
+    allowDelete: true,
+  },
   sessions: {
     label: "登录会话",
     description: "当前有效的用户登录令牌哈希与过期时间",
@@ -1633,29 +1656,32 @@ export function registerDatabaseApi(app: Express): void {
     const userMailId = `mail-user-pending-${now}-${crypto.randomBytes(2).toString("hex")}`;
     const adminMailId = `mail-admin-review-${now}-${crypto.randomBytes(2).toString("hex")}`;
     const hasDuplicate = Boolean(duplicateEntry);
+    const submitterIsAdmin = req.authUser!.role === "admin";
 
-    db.prepare(
-      `INSERT INTO notifications
-       (id, recipient_user_id, type, subject, preview_text, body, sender_name, is_read, related_entry_id, related_card_json, duplicate_of_entry_id, duplicate_catalog_number, created_at)
-       VALUES (?, ?, 'upload_pending_notice', ?, ?, ?, 'VinylCard 审核中心', 0, ?, ?, ?, ?, ?)`
-    ).run(
-      userMailId,
-      req.authUser!.id,
-      hasDuplicate
-        ? `已发送管理员审核提醒（编号重复）：《${albumTitle}》`
-        : `已提交管理员审核：《${albumTitle}》`,
-      hasDuplicate
-        ? `编号 ${dupCatalog || "—"} 与社区现有卡片重合，已发送至管理员账户审核。`
-        : `你上传的《${albumTitle}》已发送至管理员审核，通过后将在卡片社区上线。`,
-      hasDuplicate
-        ? `你好 ${authorNickname}：\n\n你提交的《${albumTitle}》（唱片编号：${dupCatalog || "未填写"}）已发送至管理员账户审核，同时系统检测到该编号与卡片社区现有条目重合。\n\n所有上传卡片均须通过管理员审核后方可在「卡片社区」上线显示，审核结果将第一时间发送至你的通知信箱。`
-        : `你好 ${authorNickname}：\n\n你提交的唱片档案卡片《${albumTitle}》已发送至管理员账户等待审核。\n\n为保障社区内容质量，所有上传卡片均须经管理员审核通过后方可在「卡片社区」显示。审核通过或驳回后，系统将第一时间向你发送结果通知。`,
-      id,
-      cleanCardJson,
-      duplicateEntry?.id ?? null,
-      dupCatalog,
-      now
-    );
+    if (!submitterIsAdmin) {
+      db.prepare(
+        `INSERT INTO notifications
+         (id, recipient_user_id, type, subject, preview_text, body, sender_name, is_read, related_entry_id, related_card_json, duplicate_of_entry_id, duplicate_catalog_number, created_at)
+         VALUES (?, ?, 'upload_pending_notice', ?, ?, ?, 'VinylCard 审核中心', 0, ?, ?, ?, ?, ?)`
+      ).run(
+        userMailId,
+        req.authUser!.id,
+        hasDuplicate
+          ? `已发送管理员审核提醒（编号重复）：《${albumTitle}》`
+          : `已提交管理员审核：《${albumTitle}》`,
+        hasDuplicate
+          ? `编号 ${dupCatalog || "—"} 与社区现有卡片重合，已发送至管理员账户审核。`
+          : `你上传的《${albumTitle}》已发送至管理员审核，通过后将在卡片社区上线。`,
+        hasDuplicate
+          ? `你好 ${authorNickname}：\n\n你提交的《${albumTitle}》（唱片编号：${dupCatalog || "未填写"}）已发送至管理员账户审核，同时系统检测到该编号与卡片社区现有条目重合。\n\n所有上传卡片均须通过管理员审核后方可在「卡片社区」上线显示，审核结果将第一时间发送至你的通知信箱。`
+          : `你好 ${authorNickname}：\n\n你提交的唱片档案卡片《${albumTitle}》已发送至管理员账户等待审核。\n\n为保障社区内容质量，所有上传卡片均须经管理员审核通过后方可在「卡片社区」显示。审核通过或驳回后，系统将第一时间向你发送结果通知。`,
+        id,
+        cleanCardJson,
+        duplicateEntry?.id ?? null,
+        dupCatalog,
+        now
+      );
+    }
 
     db.prepare(
       `INSERT INTO notifications
@@ -1682,16 +1708,16 @@ export function registerDatabaseApi(app: Express): void {
       now
     );
 
-    const userMail = db.prepare("SELECT * FROM notifications WHERE id = ?").get(userMailId) as
-      | Record<string, unknown>
-      | undefined;
-    if (userMail) createdNotifications.push(mapNotificationRow(userMail));
-
-    if (req.authUser!.role === "admin") {
+    if (submitterIsAdmin) {
       const adminMail = db.prepare("SELECT * FROM notifications WHERE id = ?").get(adminMailId) as
         | Record<string, unknown>
         | undefined;
       if (adminMail) createdNotifications.push(mapNotificationRow(adminMail));
+    } else {
+      const userMail = db.prepare("SELECT * FROM notifications WHERE id = ?").get(userMailId) as
+        | Record<string, unknown>
+        | undefined;
+      if (userMail) createdNotifications.push(mapNotificationRow(userMail));
     }
 
     const row = db
@@ -1933,6 +1959,25 @@ export function registerDatabaseApi(app: Express): void {
           )
           .all(userId) as Array<Record<string, unknown>>);
 
+    const mappedNotifications = notifRows.map(mapNotificationRow);
+    const dedupedNotifications = isAdmin
+      ? (() => {
+          const adminReviewEntryIds = new Set(
+            mappedNotifications
+              .filter((m) => m.type === "admin_review_request" && m.relatedEntryId)
+              .map((m) => String(m.relatedEntryId))
+          );
+          return mappedNotifications.filter(
+            (m) =>
+              !(
+                m.type === "upload_pending_notice" &&
+                m.relatedEntryId &&
+                adminReviewEntryIds.has(String(m.relatedEntryId))
+              )
+          );
+        })()
+      : mappedNotifications;
+
     res.json({
       ok: true,
       personalCards: personalRows.map((r) => safeJsonParse(r.card_json, {})),
@@ -1941,7 +1986,7 @@ export function registerDatabaseApi(app: Express): void {
         favoritedAt: Number(r.created_at),
       })),
       myUploads: uploadRows.map(mapCommunityCardRow),
-      notifications: notifRows.map(mapNotificationRow),
+      notifications: dedupedNotifications,
     });
   });
 
@@ -2596,5 +2641,143 @@ export function registerDatabaseApi(app: Express): void {
         error: err instanceof Error ? err.message : "生成数据库备份失败",
       });
     }
+  });
+
+  // ---------------- Version Updates & Markdown Release Notes API ----------------
+  const mapReleaseRow = (r: Record<string, unknown>) => ({
+    id: String(r.id || ""),
+    version: String(r.version || ""),
+    title: String(r.title || ""),
+    summary: String(r.summary || ""),
+    contentMd: String(r.content_md || ""),
+    authorId: String(r.author_id || ""),
+    authorName: String(r.author_name || "管理员"),
+    publishedAt: Number(r.published_at || 0),
+    updatedAt: Number(r.updated_at || 0),
+  });
+
+  app.get("/api/db/releases/latest", (_req: Request, res: Response) => {
+    const db = getDb();
+    const row = db
+      .prepare("SELECT * FROM version_updates ORDER BY published_at DESC, updated_at DESC LIMIT 1")
+      .get() as Record<string, unknown> | undefined;
+    res.json({
+      ok: true,
+      release: row ? mapReleaseRow(row) : null,
+    });
+  });
+
+  app.get("/api/db/releases", (_req: Request, res: Response) => {
+    const db = getDb();
+    const rows = db
+      .prepare("SELECT * FROM version_updates ORDER BY published_at DESC, updated_at DESC LIMIT 50")
+      .all() as Array<Record<string, unknown>>;
+    res.json({
+      ok: true,
+      releases: rows.map(mapReleaseRow),
+    });
+  });
+
+  app.post("/api/admin/releases", requireAdmin, (req: AuthRequest, res: Response) => {
+    const version = String(req.body?.version || "").trim().slice(0, 40);
+    const title = String(req.body?.title || "").trim().slice(0, 120);
+    const summaryRaw = String(req.body?.summary || "").trim().slice(0, 400);
+    const contentMd = String(req.body?.contentMd || "").trim().slice(0, 40000);
+
+    if (!version) {
+      res.status(400).json({ error: "请填写版本号（例如 v2.4.1）" });
+      return;
+    }
+    if (!title) {
+      res.status(400).json({ error: "请填写更新标题" });
+      return;
+    }
+    if (!contentMd) {
+      res.status(400).json({ error: "请填写 Markdown 更新详情正文" });
+      return;
+    }
+
+    const summary =
+      summaryRaw ||
+      contentMd
+        .replace(/[#>*`[\]()\-_]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 120);
+
+    const now = Date.now();
+    const id = `rel-${now}-${crypto.randomBytes(3).toString("hex")}`;
+    const authorName = (req.authUser!.nickname || req.authUser!.username || "管理员").trim();
+    const db = getDb();
+    db.prepare(
+      `INSERT INTO version_updates
+       (id, version, title, summary, content_md, author_id, author_name, published_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(id, version, title, summary, contentMd, req.authUser!.id, authorName, now, now);
+
+    const created = db
+      .prepare("SELECT * FROM version_updates WHERE id = ?")
+      .get(id) as Record<string, unknown>;
+    res.status(201).json({ ok: true, release: mapReleaseRow(created) });
+  });
+
+  app.patch("/api/admin/releases/:id", requireAdmin, (req: AuthRequest, res: Response) => {
+    const id = String(req.params.id || "").trim();
+    if (!id) {
+      res.status(400).json({ error: "缺少更新记录 ID" });
+      return;
+    }
+    const db = getDb();
+    const existing = db
+      .prepare("SELECT * FROM version_updates WHERE id = ?")
+      .get(id) as Record<string, unknown> | undefined;
+    if (!existing) {
+      res.status(404).json({ error: "未找到对应的版本更新文章" });
+      return;
+    }
+
+    const version = String(req.body?.version ?? existing.version ?? "").trim().slice(0, 40);
+    const title = String(req.body?.title ?? existing.title ?? "").trim().slice(0, 120);
+    const summaryRaw = String(req.body?.summary ?? existing.summary ?? "").trim().slice(0, 400);
+    const contentMd = String(req.body?.contentMd ?? existing.content_md ?? "").trim().slice(0, 40000);
+
+    if (!version || !title || !contentMd) {
+      res.status(400).json({ error: "版本号、更新标题与 Markdown 正文不能为空" });
+      return;
+    }
+    const summary =
+      summaryRaw ||
+      contentMd
+        .replace(/[#>*`[\]()\-_]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 120);
+
+    const now = Date.now();
+    db.prepare(
+      `UPDATE version_updates
+       SET version = ?, title = ?, summary = ?, content_md = ?, updated_at = ?
+       WHERE id = ?`
+    ).run(version, title, summary, contentMd, now, id);
+
+    const updated = db
+      .prepare("SELECT * FROM version_updates WHERE id = ?")
+      .get(id) as Record<string, unknown>;
+    res.json({ ok: true, release: mapReleaseRow(updated) });
+  });
+
+  app.delete("/api/admin/releases/:id", requireAdmin, (req: AuthRequest, res: Response) => {
+    const id = String(req.params.id || "").trim();
+    if (!id) {
+      res.status(400).json({ error: "缺少更新记录 ID" });
+      return;
+    }
+    const db = getDb();
+    const result = db.prepare("DELETE FROM version_updates WHERE id = ?").run(id);
+    if (Number(result.changes) === 0) {
+      res.status(404).json({ error: "未找到对应的版本更新文章" });
+      return;
+    }
+    res.json({ ok: true, id });
   });
 }

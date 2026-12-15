@@ -86,6 +86,18 @@ export interface AdminTableRowsResponse {
   rows: Array<Record<string, unknown>>;
 }
 
+export interface ReleaseUpdateEntry {
+  id: string;
+  version: string;
+  title: string;
+  summary: string;
+  contentMd: string;
+  authorId: string;
+  authorName: string;
+  publishedAt: number;
+  updatedAt: number;
+}
+
 export class DbApiError extends Error {
   status: number;
   field?: string;
@@ -428,4 +440,51 @@ export async function downloadDbBackup(): Promise<void> {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+}
+
+export function fetchLatestRelease(): Promise<{
+  ok: boolean;
+  release: ReleaseUpdateEntry | null;
+}> {
+  return dbFetch("/api/db/releases/latest");
+}
+
+export function fetchReleases(): Promise<{
+  ok: boolean;
+  releases: ReleaseUpdateEntry[];
+}> {
+  return dbFetch("/api/db/releases");
+}
+
+export function createAdminRelease(input: {
+  version: string;
+  title: string;
+  summary?: string;
+  contentMd: string;
+}): Promise<{ ok: boolean; release: ReleaseUpdateEntry }> {
+  return dbFetch("/api/admin/releases", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateAdminRelease(
+  id: string,
+  input: {
+    version: string;
+    title: string;
+    summary?: string;
+    contentMd: string;
+  }
+): Promise<{ ok: boolean; release: ReleaseUpdateEntry }> {
+  return dbFetch(`/api/admin/releases/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function deleteAdminRelease(id: string): Promise<{ ok: boolean; id: string }> {
+  return dbFetch(`/api/admin/releases/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
 }

@@ -96,6 +96,9 @@ const FIELD_LABELS: Record<string, string> = {
   uploaded_by: "上传者",
   related_entry_id: "关联条目 ID",
   token_hash: "会话摘要",
+  version: "版本号",
+  summary: "更新摘要",
+  content_md: "更新详情 (Markdown)",
 };
 
 function formatCellPreview(col: string, val: unknown): string {
@@ -1004,10 +1007,10 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
           </div>
 
           {/* Data Grid */}
-          <div className="overflow-x-auto rounded-xl border border-black/[0.06] bg-white/55 dark:border-white/[0.08] dark:bg-black/20">
+          <div className="vc-db-scrollbar max-h-[56vh] overflow-auto rounded-xl border border-black/[0.06] bg-white/55 dark:border-white/[0.08] dark:bg-black/20">
             <table className="w-full border-collapse text-left text-xs">
               <thead>
-                <tr className="border-b border-black/[0.06] bg-black/[0.03] text-[#6E6E73] dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-[#98989D]">
+                <tr className="sticky top-0 z-10 border-b border-black/[0.06] bg-[#F4F4F6]/95 text-[#6E6E73] backdrop-blur-sm dark:border-white/[0.08] dark:bg-[#232326]/95 dark:text-[#98989D]">
                   {(activeSchema.allowEdit || activeSchema.allowDelete) && (
                     <th className="sticky left-0 z-10 bg-[#F2F2F2]/95 px-3 py-2 font-semibold whitespace-nowrap dark:bg-[#1E1E20]/95">
                       操作
@@ -1184,7 +1187,7 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
                       </button>
                     </div>
 
-                    <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
+                    <div className="vc-db-scrollbar flex-1 space-y-3 overflow-y-auto px-5 py-4">
                       {modalError && (
                         <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300">
                           {modalError}
@@ -1206,6 +1209,8 @@ export const DatabaseAdminPanel: React.FC<DatabaseAdminPanelProps> = ({
                             col === "body" ||
                             col === "preview_text" ||
                             col === "review_note" ||
+                            col === "summary" ||
+                            col === "content_md" ||
                             col === "cover_url" ||
                             col === "avatar_url";
                           return (
