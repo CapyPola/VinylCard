@@ -488,3 +488,25 @@ export function deleteAdminRelease(id: string): Promise<{ ok: boolean; id: strin
     method: "DELETE",
   });
 }
+
+export interface WeComAdminStatus {
+  configured: boolean;
+  toUser: string;
+  missingFields: string[];
+}
+
+export function fetchAdminWeComStatus(): Promise<{
+  ok: boolean;
+  status: WeComAdminStatus;
+}> {
+  return dbFetch("/api/admin/wecom/status");
+}
+
+export function sendAdminWeComTest(): Promise<{
+  ok: boolean;
+  message: string;
+}> {
+  return dbFetch("/api/admin/wecom/test", {
+    method: "POST",
+  });
+}

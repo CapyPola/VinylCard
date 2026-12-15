@@ -22,6 +22,17 @@ import {
   isCosConfigured,
   uploadBufferToCos,
 } from "./cos.ts";
+import {
+  getWeComSafeStatus,
+  sendWeComReviewNotification,
+  sendWeComTestNotification,
+} from "./wecom.ts";
+
+function resolvePublicAppUrl(): string {
+  const raw = (process.env.APP_URL || "").trim().replace(/\/+$/, "");
+  if (!raw || raw === "MY_APP_URL") return "";
+  return /^https?:\/\//i.test(raw) ? raw : "";
+}
 
 const SESSION_COOKIE_NAME = "vc_session";
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
@@ -1724,6 +1735,21 @@ export function registerDatabaseApi(app: Express): void {
       .prepare("SELECT * FROM community_cards WHERE id = ?")
       .get(id) as Record<string, unknown>;
 
+    void sendWeComReviewNotification({
+      entryId: id,
+      albumTitle,
+      artist,
+      cardFormat,
+      catalogNumber,
+      authorNickname,
+      hasDuplicate,
+      dupCatalog,
+      submittedAt: now,
+      siteUrl: resolvePublicAppUrl(),
+    }).catch((err) => {
+      console.warn("[WeCom] review notify failed:", err instanceof Error ? err.message : err);
+    });
+
     res.status(201).json({
       ok: true,
       entry: mapCommunityCardRow(row),
@@ -2779,5 +2805,34 @@ export function registerDatabaseApi(app: Express): void {
       return;
     }
     res.json({ ok: true, id });
+  });
+
+  app.get("/api/admin/wecom/status", requireAdmin, (_req: AuthRequest, res: Response) => {
+    res.json({ ok: true, status: getWeComSafeStatus() });
+  });
+
+  app.post("/api/admin/wecom/test", requireAdmin, async (req: AuthRequest, res: Response) => {
+    const status = getWeComSafeStatus();
+    if (!status.configured) {
+      res.status(400).json({
+        error: `服务端尚未配置企业微信环境变量（缺少：${status.missingFields.join("、")}）`,
+      });
+      return;
+    }
+    const adminName = (req.authUser!.nickname || req.authUser!.username || "管理员").trim();
+    try {
+      await sendWeComTestNotification({
+        adminName,
+        siteUrl: resolvePublicAppUrl(),
+      });
+      res.json({
+        ok: true,
+        message: "测试通知已推送至企业微信，请查看微信或企业微信通知提醒",
+      });
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : "企业微信通知推送失败",
+      });
+    }
   });
 }

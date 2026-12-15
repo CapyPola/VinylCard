@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "motion/react";
 import {
   AlertTriangle,
+  BellRing,
   Check,
   CheckCheck,
   CheckCircle2,
@@ -25,6 +26,7 @@ import {
   PenLine,
   Plus,
   RefreshCw,
+  Send,
   Settings2,
   ShieldAlert,
   ShieldCheck,
@@ -56,11 +58,14 @@ import {
 import {
   createAdminRelease,
   deleteAdminRelease,
+  fetchAdminWeComStatus,
   fetchReleases,
+  sendAdminWeComTest,
   updateAdminRelease,
   updateDbPassword,
   updateDbProfile,
   type ReleaseUpdateEntry,
+  type WeComAdminStatus,
 } from "../utils/dbApiClient";
 import {
   validateEmailFormat,
@@ -434,6 +439,8 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
   const [releaseContentMd, setReleaseContentMd] = useState("");
   const [releaseEditorMode, setReleaseEditorMode] = useState<"edit" | "preview">("edit");
   const [pendingDeleteReleaseId, setPendingDeleteReleaseId] = useState<string | null>(null);
+  const [weComStatus, setWeComStatus] = useState<WeComAdminStatus | null>(null);
+  const [weComTesting, setWeComTesting] = useState(false);
 
   const loadAdminReleases = async () => {
     setReleasesLoading(true);
@@ -456,6 +463,37 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAdmin, activeSection]);
+
+  useEffect(() => {
+    if (!isAdmin || activeSection !== "moderation") return;
+    let cancelled = false;
+    fetchAdminWeComStatus()
+      .then((res) => {
+        if (!cancelled) setWeComStatus(res.status);
+      })
+      .catch(() => {
+        // ignore silent status fetch errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin, activeSection]);
+
+  const handleTestWeComPush = async () => {
+    if (weComTesting) return;
+    setWeComTesting(true);
+    try {
+      const res = await sendAdminWeComTest();
+      onShowNotice("success", res.message || "测试通知已推送至企业微信");
+    } catch (err) {
+      onShowNotice(
+        "error",
+        err instanceof Error ? err.message : "企业微信通知推送失败"
+      );
+    } finally {
+      setWeComTesting(false);
+    }
+  };
 
   const resetReleaseForm = () => {
     setEditingReleaseId(null);
@@ -2218,6 +2256,48 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                       },
                     ]}
                   />
+                </div>
+
+                {/* WeCom Instant Review Notification Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-black/[0.07] bg-black/[0.025] px-4 py-3 dark:border-white/[0.08] dark:bg-white/[0.03]">
+                  <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <BellRing className="mt-0.5 h-4 w-4 shrink-0 text-[#007AFF] dark:text-[#0A84FF]" />
+                    <div className="min-w-0 text-xs">
+                      <div className="flex flex-wrap items-center gap-2 font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
+                        <span>企业微信即时审核通知</span>
+                        {weComStatus ? (
+                          weComStatus.configured ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#34C759]/15 px-2 py-0.5 text-[10.5px] font-semibold text-[#1E8E3E] dark:bg-[#30D158]/20 dark:text-[#30D158]">
+                              已配置 · 接收人 {weComStatus.toUser}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#FF9500]/15 px-2 py-0.5 text-[10.5px] font-semibold text-[#C96B00] dark:bg-[#FF9F0A]/20 dark:text-[#FF9F0A]">
+                              待配置服务端环境变量
+                            </span>
+                          )
+                        ) : null}
+                      </div>
+                      <p className="mt-0.5 text-[11.5px] leading-relaxed text-[#6E6E73] dark:text-[#98989D]">
+                        {weComStatus?.configured
+                          ? "用户投稿新卡片时，将同步通过企业微信自建应用推送至微信；如推送失败，请检查服务器公网 IP 是否已加入应用「企业可信 IP」。"
+                          : "请在服务端环境变量配置 WECOM_CORP_ID、WECOM_AGENT_ID、WECOM_SECRET（可选 WECOM_TO_USER）并加入企业可信 IP，即可与评论区共用同一自建应用接收提醒。"}
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={weComTesting || (weComStatus !== null && !weComStatus.configured)}
+                    onClick={() => void handleTestWeComPush()}
+                    className="am-glass-btn inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl px-3 text-xs font-medium whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-45"
+                  >
+                    {weComTesting ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5 text-[#007AFF] dark:text-[#0A84FF]" />
+                    )}
+                    <span>{weComTesting ? "发送中..." : "发送测试通知"}</span>
+                  </button>
                 </div>
 
                 {(() => {
