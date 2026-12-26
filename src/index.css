@@ -106,23 +106,6 @@ html.dark .am-canvas-bg {
   background-color: #1c1c1e;
 }
 
-/* iOS black-translucent light-mode status bar readability scrim (Android untouched) */
-@supports (-webkit-touch-callout: none) {
-  .am-ios-statusbar-scrim {
-    height: env(safe-area-inset-top, 0px);
-    background: linear-gradient(
-      to bottom,
-      rgba(15, 15, 18, 0.42) 0%,
-      rgba(15, 15, 18, 0.18) 62%,
-      rgba(15, 15, 18, 0) 100%
-    );
-  }
-
-  html.dark .am-ios-statusbar-scrim {
-    background: none;
-  }
-}
-
 /* Translucent Middle Editor Pane */
 .am-editor-pane {
   @apply backdrop-blur-[32px] backdrop-saturate-[195%];

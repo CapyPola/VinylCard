@@ -2438,10 +2438,6 @@ export default function App() {
 
   return (
     <div className="am-canvas-bg relative min-h-screen text-[#1D1D1F] dark:text-[#F5F5F7] lg:h-screen lg:overflow-hidden">
-      <div
-        aria-hidden="true"
-        className="am-ios-statusbar-scrim no-print pointer-events-none fixed inset-x-0 top-0 z-[135]"
-      />
       <CustomCursor />
       <svg
         aria-hidden="true"
