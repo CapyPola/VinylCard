@@ -515,7 +515,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
             className="am-glass-modal relative z-10 flex h-[100dvh] max-h-[100dvh] w-full max-w-5xl flex-col overflow-hidden rounded-none max-sm:!border-0 max-sm:!shadow-none sm:h-auto sm:max-h-[92vh] sm:rounded-[26px]"
           >
             {/* Header */}
-            <div className="flex items-center justify-between gap-3 border-b border-black/[0.07] bg-white/40 px-4 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-3 backdrop-blur-[12px] sm:px-6 sm:py-4 dark:border-white/[0.08] dark:bg-white/[0.03]">
+            <div className="flex items-center justify-between gap-3 border-b border-black/[0.07] bg-white/40 px-4 pt-[calc(0.75rem+var(--am-safe-top))] pb-3 backdrop-blur-[12px] sm:px-6 sm:py-4 dark:border-white/[0.08] dark:bg-white/[0.03]">
               <div className="min-w-0">
                 <h2
                   style={{ fontFamily: "var(--font-display)" }}

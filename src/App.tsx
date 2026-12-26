@@ -461,6 +461,60 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof document === "undefined") {
+      return;
+    }
+
+    const probe = document.createElement("div");
+    probe.style.cssText =
+      "position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-top, 0px);";
+    document.body.appendChild(probe);
+
+    const syncSafeTop = () => {
+      const activeTag = document.activeElement?.tagName;
+      if (
+        activeTag === "INPUT" ||
+        activeTag === "TEXTAREA" ||
+        activeTag === "SELECT"
+      ) {
+        return;
+      }
+
+      const computedSafeTop =
+        parseFloat(window.getComputedStyle(probe).paddingTop) || 0;
+
+      if (computedSafeTop <= 0) {
+        document.documentElement.style.removeProperty("--am-safe-top");
+        return;
+      }
+
+      const isLandscape = window.innerWidth > window.innerHeight;
+      const screenMajor = Math.max(window.screen.width, window.screen.height);
+      const screenMinor = Math.min(window.screen.width, window.screen.height);
+      const orientedScreenHeight = isLandscape ? screenMinor : screenMajor;
+      const heightGap = orientedScreenHeight - window.innerHeight;
+
+      if (heightGap >= Math.max(24, computedSafeTop * 0.75)) {
+        document.documentElement.style.setProperty("--am-safe-top", "0px");
+      } else {
+        document.documentElement.style.removeProperty("--am-safe-top");
+      }
+    };
+
+    syncSafeTop();
+    window.addEventListener("resize", syncSafeTop);
+    window.addEventListener("orientationchange", syncSafeTop);
+    window.visualViewport?.addEventListener("resize", syncSafeTop);
+
+    return () => {
+      window.removeEventListener("resize", syncSafeTop);
+      window.removeEventListener("orientationchange", syncSafeTop);
+      window.visualViewport?.removeEventListener("resize", syncSafeTop);
+      probe.remove();
+    };
+  }, []);
+
   const [activeTab, setActiveTab] = useState<StudioTab>("edit");
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
@@ -2471,7 +2525,7 @@ export default function App() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -10, scale: 0.96 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className="no-print pointer-events-none fixed top-[calc(4rem+env(safe-area-inset-top))] left-1/2 z-[120] w-max max-w-[min(92vw,480px)] -translate-x-1/2 lg:top-4"
+            className="no-print pointer-events-none fixed top-[calc(4rem+var(--am-safe-top))] left-1/2 z-[120] w-max max-w-[min(92vw,480px)] -translate-x-1/2 lg:top-4"
           >
             <div className="am-glass-dropdown pointer-events-auto flex items-center gap-2.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
               {notice.coverUrl ? (
@@ -2536,7 +2590,7 @@ export default function App() {
           }}
         />
 
-        <header className="am-glass-sidebar sticky top-0 z-30 shrink-0 border-b px-4 pt-[calc(0.625rem+env(safe-area-inset-top))] pb-2.5 lg:hidden">
+        <header className="am-glass-sidebar sticky top-0 z-30 shrink-0 border-b px-4 pt-[calc(0.625rem+var(--am-safe-top))] pb-2.5 lg:hidden">
           <div className="flex items-center justify-between gap-3">
             <button
               type="button"
@@ -3618,7 +3672,7 @@ export default function App() {
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.92 }}
               transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-              className="am-glass-capsule absolute top-[calc(1.25rem+env(safe-area-inset-top))] right-4 z-40 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-[#1D1D1F] transition-colors hover:bg-white/80 sm:right-5 dark:text-[#F5F5F7] dark:hover:bg-[#3A3A3E]/80"
+              className="am-glass-capsule absolute top-[calc(1.25rem+var(--am-safe-top))] right-4 z-40 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-[#1D1D1F] transition-colors hover:bg-white/80 sm:right-5 dark:text-[#F5F5F7] dark:hover:bg-[#3A3A3E]/80"
             >
               <X className="h-4 w-4" />
             </motion.button>
@@ -4016,7 +4070,7 @@ export default function App() {
               animate={{ x: 0 }}
               exit={{ x: "100%" }}
               transition={{ type: "spring", stiffness: 390, damping: 36, mass: 0.78 }}
-              className="am-glass-sidebar absolute inset-y-0 right-0 flex w-[min(280px,82vw)] flex-col justify-between border-l px-4 pt-[calc(1rem+env(safe-area-inset-top))] pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl"
+              className="am-glass-sidebar absolute inset-y-0 right-0 flex w-[min(280px,82vw)] flex-col justify-between border-l px-4 pt-[calc(1rem+var(--am-safe-top))] pb-[calc(1.25rem+env(safe-area-inset-bottom))] shadow-2xl"
             >
               <div className="no-scrollbar min-h-0 flex-1 space-y-5 overflow-y-auto pb-4">
                 <div className="flex items-center justify-between gap-3">

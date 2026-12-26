@@ -32,6 +32,7 @@
 
 :root {
   color-scheme: light;
+  --am-safe-top: env(safe-area-inset-top, 0px);
   --am-bg: #f5f5f7;
   --am-text: #1d1d1f;
   --am-text-secondary: #6e6e73;
