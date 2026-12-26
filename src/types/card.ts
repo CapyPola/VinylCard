@@ -15,6 +15,7 @@ export type CoverShadowStyle = "none" | "soft" | "deep";
 export type SpineDisplayMode = "classic" | "solid";
 export type SpineTextColor = "ink" | "white";
 export type LpTrackDisplayMode = "sequential" | "by-side";
+export type CdTrackDisplayMode = "sequential" | "by-disc";
 
 export const LP_RECORD_GRADE_OPTIONS: Array<{
   value: string;
@@ -48,7 +49,9 @@ export const MODULE_FONT_SIZE_OPTIONS: Array<{
   { value: 200, label: "24px" },
 ];
 
-export type CardTextModuleId =
+export type CustomTextModuleId = `custom:${string}`;
+
+export type BuiltinCardTextModuleId =
   | "genre"
   | "title"
   | "personnel"
@@ -63,72 +66,274 @@ export type CardTextModuleId =
   | "moreAlbums"
   | "spine";
 
+export type CardTextModuleId = BuiltinCardTextModuleId | CustomTextModuleId;
+
+export interface CustomTextModule {
+  id: CustomTextModuleId;
+  title: string;
+  content: string;
+}
+
+export function isCustomTextModuleId(modId: string): modId is CustomTextModuleId {
+  return typeof modId === "string" && modId.startsWith("custom:");
+}
+
 export type CardFontPresetId =
   | "default"
   | "serif"
   | "editorial"
   | "system-sans"
+  | "zh-kaiti"
+  | "zh-xiaowei"
+  | "zh-mashanzheng"
+  | "zh-zhimangxing"
+  | "ja-noto-sans"
+  | "ja-noto-serif"
+  | "ja-shippori-mincho"
+  | "ja-zen-kaku"
+  | "ja-klee-one"
+  | "ja-hiragino-mincho"
+  | "en-jakarta"
+  | "en-inter"
+  | "en-fraunces"
+  | "en-playfair"
+  | "en-cormorant"
+  | "en-space-grotesk"
+  | "en-dm-serif"
+  | "en-helvetica"
   | "mono";
 
-export const CARD_TEXT_MODULE_LABELS: Record<CardTextModuleId, string> = {
+export const CARD_TEXT_MODULE_LABELS: Record<BuiltinCardTextModuleId, string> = {
   genre: "顶部流派",
   title: "专辑标题",
   personnel: "艺人 / 阵容",
   editionMeta: "版次与编号",
-  tagline: "加粗导语",
+  tagline: "一语定调",
   editionInfo: "版本信息",
-  awards: "奖项 / 评价",
+  awards: "奖项与评价",
   tracks: "曲目列表",
-  characteristics: "音乐特性",
-  coverCredit: "封面注释",
+  characteristics: "创作与幕后",
+  coverCredit: "封面美学",
   backPurchase: "背面购入记录",
-  moreAlbums: "更多专辑矩阵",
+  moreAlbums: "更多专辑",
   spine: "顶脊文字",
 };
+
+export function sanitizeCustomTextModules(raw: unknown): CustomTextModule[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const result: CustomTextModule[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const obj = item as Record<string, unknown>;
+    const rawId = typeof obj.id === "string" ? obj.id.trim() : "";
+    if (!rawId) continue;
+    const id: CustomTextModuleId = isCustomTextModuleId(rawId)
+      ? rawId
+      : `custom:${rawId}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    result.push({
+      id,
+      title: typeof obj.title === "string" ? obj.title : "",
+      content: typeof obj.content === "string" ? obj.content : "",
+    });
+  }
+  return result;
+}
+
+export function resolveCustomTextModule(
+  card: Pick<VinylCardData, "customTextModules">,
+  modId: CardTextModuleId
+): CustomTextModule | undefined {
+  if (!isCustomTextModuleId(modId)) return undefined;
+  return (card.customTextModules ?? []).find((m) => m.id === modId);
+}
+
+export function getCardTextModuleLabel(
+  card: Pick<VinylCardData, "customTextModules">,
+  modId: CardTextModuleId
+): string {
+  if (isCustomTextModuleId(modId)) {
+    const found = resolveCustomTextModule(card, modId);
+    const title = (found?.title ?? "").trim();
+    return title || "自定义文本模块";
+  }
+  return CARD_TEXT_MODULE_LABELS[modId] ?? modId;
+}
 
 export const CARD_FONT_OPTIONS: Array<{
   value: CardFontPresetId;
   label: string;
-  description: string;
+  group: "中文字体" | "日文字体" | "英文字体";
   fontFamily: string;
 }> = [
+  // 中文字体
   {
     value: "default",
-    label: "默认黑体 (Plus Jakarta / 思源黑体)",
-    description: "现代清晰唱片档案标准排版",
-    fontFamily: '"Plus Jakarta Sans", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif',
+    label: "思源黑体",
+    group: "中文字体",
+    fontFamily: '"Noto Sans SC", "Plus Jakarta Sans", "PingFang SC", "Microsoft YaHei", sans-serif',
   },
   {
     value: "serif",
-    label: "典藏宋体 (Fraunces / 思源宋体)",
-    description: "温润典雅的人文衬线书卷气质",
-    fontFamily: '"Fraunces", "Noto Serif SC", "Songti SC", "SimSun", Georgia, serif',
+    label: "思源宋体",
+    group: "中文字体",
+    fontFamily: '"Noto Serif SC", "Fraunces", "Songti SC", "SimSun", Georgia, serif',
   },
   {
     value: "editorial",
-    label: "杂志展示衬线 (Playfair / 宋体)",
-    description: "高对比古典唱片内页杂志风格",
-    fontFamily: '"Playfair Display", "Noto Serif SC", "Songti SC", Georgia, serif',
+    label: "宋体",
+    group: "中文字体",
+    fontFamily: '"Songti SC", "STSong", "SimSun", "Noto Serif SC", Georgia, serif',
   },
   {
     value: "system-sans",
-    label: "极简无衬线 (SF Pro / 苹方)",
-    description: "原生系统紧凑中性几何黑体",
-    fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif',
+    label: "苹方",
+    group: "中文字体",
+    fontFamily: '"PingFang SC", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Hiragino Sans GB", sans-serif',
+  },
+  {
+    value: "zh-kaiti",
+    label: "楷体",
+    group: "中文字体",
+    fontFamily: '"Kaiti SC", "STKaiti", "KaiTi", "Klee One", serif',
+  },
+  {
+    value: "zh-xiaowei",
+    label: "站酷小薇体",
+    group: "中文字体",
+    fontFamily: '"ZCOOL XiaoWei", "Noto Serif SC", serif',
+  },
+  {
+    value: "zh-mashanzheng",
+    label: "马善政楷书",
+    group: "中文字体",
+    fontFamily: '"Ma Shan Zheng", "Kaiti SC", "STKaiti", serif',
+  },
+  {
+    value: "zh-zhimangxing",
+    label: "钟齐志莽行书",
+    group: "中文字体",
+    fontFamily: '"Zhi Mang Xing", "Kaiti SC", "STKaiti", cursive',
+  },
+  // 日文字体
+  {
+    value: "ja-noto-sans",
+    label: "Noto Sans JP",
+    group: "日文字体",
+    fontFamily: '"Noto Sans JP", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Meiryo", sans-serif',
+  },
+  {
+    value: "ja-noto-serif",
+    label: "Noto Serif JP",
+    group: "日文字体",
+    fontFamily: '"Noto Serif JP", "Hiragino Mincho ProN", "Yu Mincho", serif',
+  },
+  {
+    value: "ja-shippori-mincho",
+    label: "Shippori Mincho",
+    group: "日文字体",
+    fontFamily: '"Shippori Mincho", "Noto Serif JP", "Hiragino Mincho ProN", serif',
+  },
+  {
+    value: "ja-zen-kaku",
+    label: "Zen Kaku Gothic New",
+    group: "日文字体",
+    fontFamily: '"Zen Kaku Gothic New", "Noto Sans JP", "Hiragino Kaku Gothic ProN", sans-serif',
+  },
+  {
+    value: "ja-klee-one",
+    label: "Klee One",
+    group: "日文字体",
+    fontFamily: '"Klee One", "Noto Serif JP", "Hiragino Mincho ProN", serif',
+  },
+  {
+    value: "ja-hiragino-mincho",
+    label: "ヒラギノ明朝",
+    group: "日文字体",
+    fontFamily: '"Hiragino Mincho ProN", "Hiragino Mincho Pro", "Yu Mincho", "Noto Serif JP", serif',
+  },
+  // 英文字体
+  {
+    value: "en-jakarta",
+    label: "Plus Jakarta Sans",
+    group: "英文字体",
+    fontFamily: '"Plus Jakarta Sans", "Noto Sans SC", sans-serif',
+  },
+  {
+    value: "en-inter",
+    label: "Inter",
+    group: "英文字体",
+    fontFamily: '"Inter", "Noto Sans SC", sans-serif',
+  },
+  {
+    value: "en-fraunces",
+    label: "Fraunces",
+    group: "英文字体",
+    fontFamily: '"Fraunces", "Noto Serif SC", Georgia, serif',
+  },
+  {
+    value: "en-playfair",
+    label: "Playfair Display",
+    group: "英文字体",
+    fontFamily: '"Playfair Display", "Noto Serif SC", Georgia, serif',
+  },
+  {
+    value: "en-cormorant",
+    label: "Cormorant Garamond",
+    group: "英文字体",
+    fontFamily: '"Cormorant Garamond", "Noto Serif SC", Georgia, serif',
+  },
+  {
+    value: "en-space-grotesk",
+    label: "Space Grotesk",
+    group: "英文字体",
+    fontFamily: '"Space Grotesk", "Noto Sans SC", sans-serif',
+  },
+  {
+    value: "en-dm-serif",
+    label: "DM Serif Display",
+    group: "英文字体",
+    fontFamily: '"DM Serif Display", "Noto Serif SC", Georgia, serif',
+  },
+  {
+    value: "en-helvetica",
+    label: "Helvetica Neue",
+    group: "英文字体",
+    fontFamily: '"Helvetica Neue", Helvetica, Arial, "PingFang SC", "Noto Sans SC", sans-serif',
   },
   {
     value: "mono",
-    label: "等宽档案体 (JetBrains Mono)",
-    description: "适合编目编号、日期与曲目对齐",
+    label: "JetBrains Mono",
+    group: "英文字体",
     fontFamily: '"JetBrains Mono", "Noto Sans SC", ui-monospace, SFMono-Regular, monospace',
   },
 ];
 
+export function resolveDefaultGenreFontPreset(genreText?: string): CardFontPresetId {
+  const trimmed = (genreText ?? "").trim();
+  if (!trimmed) return "mono";
+  if (/[\u4e00-\u9fff\u3400-\u4dbf]/.test(trimmed)) return "default";
+  if (/[A-Za-z]/.test(trimmed)) return "mono";
+  return "default";
+}
+
+export function resolveModuleFontPreset(
+  card: Pick<VinylCardData, "moduleFonts" | "genre">,
+  moduleId: CardTextModuleId
+): CardFontPresetId {
+  const explicit = card.moduleFonts?.[moduleId];
+  if (explicit) return explicit;
+  if (moduleId === "genre") return resolveDefaultGenreFontPreset(card.genre);
+  return "default";
+}
+
 export function resolveModuleFontFamily(
-  card: Pick<VinylCardData, "moduleFonts">,
+  card: Pick<VinylCardData, "moduleFonts" | "genre">,
   moduleId: CardTextModuleId
 ): string {
-  const presetId = card.moduleFonts?.[moduleId] ?? "default";
+  const presetId = resolveModuleFontPreset(card, moduleId);
   const matched = CARD_FONT_OPTIONS.find((opt) => opt.value === presetId);
   return matched?.fontFamily ?? CARD_FONT_OPTIONS[0].fontFamily;
 }
@@ -177,6 +382,50 @@ export function resolveModuleTextAlign(
   return getDefaultModuleTextAlign(moduleId);
 }
 
+export interface CardTextStyle {
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+}
+
+export function supportsModuleTextStyle(moduleId: CardTextModuleId): boolean {
+  return moduleId !== "moreAlbums" && moduleId !== "backPurchase";
+}
+
+export function isModuleDefaultBold(moduleId: CardTextModuleId): boolean {
+  return (
+    moduleId === "genre" ||
+    moduleId === "title" ||
+    moduleId === "tagline" ||
+    moduleId === "spine"
+  );
+}
+
+export function resolveModuleTextStyle(
+  card: Pick<VinylCardData, "moduleTextStyles">,
+  moduleId: CardTextModuleId
+): { bold: boolean; italic: boolean; underline: boolean; rawBold?: boolean } {
+  const raw = card.moduleTextStyles?.[moduleId];
+  return {
+    bold: typeof raw?.bold === "boolean" ? raw.bold : isModuleDefaultBold(moduleId),
+    italic: Boolean(raw?.italic),
+    underline: Boolean(raw?.underline),
+    rawBold: typeof raw?.bold === "boolean" ? raw.bold : undefined,
+  };
+}
+
+export function resolveModuleFontWeight(
+  card: Pick<VinylCardData, "moduleTextStyles">,
+  moduleId: CardTextModuleId,
+  defaultWeight: number
+): number {
+  const rawBold = card.moduleTextStyles?.[moduleId]?.bold;
+  if (typeof rawBold === "boolean") {
+    return rawBold ? 700 : Math.min(defaultWeight, 400);
+  }
+  return defaultWeight;
+}
+
 function estimateWeightedMetaLength(text: string): number {
   let weight = 0;
   for (const ch of text) {
@@ -193,6 +442,9 @@ export function resolveMetaColumnWidths(
     | "originalLabel"
     | "originalYear"
     | "originalRegion"
+    | "promoLabel"
+    | "promoYear"
+    | "promoRegion"
     | "reissueLabel"
     | "reissueYear"
     | "reissueRegion"
@@ -207,6 +459,13 @@ export function resolveMetaColumnWidths(
   ]
     .filter(Boolean)
     .join(" / ");
+  const promoLine = [
+    (card.promoLabel ?? "").trim(),
+    (card.promoYear ?? "").trim(),
+    (card.promoRegion ?? "").trim(),
+  ]
+    .filter(Boolean)
+    .join(" / ");
   const reissueLine = [
     (card.reissueLabel ?? "").trim(),
     (card.reissueYear ?? "").trim(),
@@ -218,6 +477,7 @@ export function resolveMetaColumnWidths(
 
   const rightWeight = Math.max(
     originalLine ? estimateWeightedMetaLength(originalLine) + 3 : 0,
+    promoLine ? estimateWeightedMetaLength(promoLine) + 4.5 : 0,
     reissueLine ? estimateWeightedMetaLength(reissueLine) + 3 : 0,
     catalog ? estimateWeightedMetaLength(catalog) : 0
   );
@@ -246,17 +506,26 @@ export function resolveMetaColumnWidths(
 export function resolveLpTrackDisplayMode(
   card: Pick<VinylCardData, "lpTrackDisplayMode">
 ): LpTrackDisplayMode {
-  return card.lpTrackDisplayMode === "by-side" ? "by-side" : "sequential";
+  return card.lpTrackDisplayMode === "sequential" ? "sequential" : "by-side";
 }
 
 export function resolveLpTrackColumns(
   card: Pick<VinylCardData, "lpTrackColumns">,
-  trackCount: number
+  _trackCount?: number
 ): 1 | 2 {
-  if (card.lpTrackColumns === 1 || card.lpTrackColumns === 2) {
-    return card.lpTrackColumns;
-  }
-  return trackCount >= 6 ? 2 : 1;
+  return card.lpTrackColumns === 1 ? 1 : 2;
+}
+
+export function resolveCdTrackDisplayMode(
+  card: Pick<VinylCardData, "cdTrackDisplayMode">
+): CdTrackDisplayMode {
+  return card.cdTrackDisplayMode === "by-disc" ? "by-disc" : "sequential";
+}
+
+export function resolveCdTrackColumns(
+  card: Pick<VinylCardData, "cdTrackColumns">
+): 1 | 2 {
+  return card.cdTrackColumns === 1 ? 1 : 2;
 }
 
 export interface VinylSideGroup {
@@ -299,6 +568,137 @@ export function groupTracksByVinylSide(tracks: string[]): VinylSideGroup[] {
   return groups;
 }
 
+export interface CdDiscGroup {
+  discLabel: string;
+  tracks: string[];
+}
+
+export function groupTracksByCdDisc(tracks: string[]): CdDiscGroup[] {
+  const cleanTracks = tracks.filter((t) => t.trim().length > 0);
+  if (cleanTracks.length === 0) return [];
+
+  const standaloneHeaderPattern =
+    /^(?:DISC\s*(\d+)|CD\s*(\d+)|碟\s*(\d+)|第\s*(\d+)\s*碟)\s*[:：\-—.]*$/i;
+  const prefixedTrackPattern =
+    /^(?:(?:DISC|CD)\s*(\d+)\s*[-:：.]\s*\S+|D(\d+)\s*[-:：.]\s*\d+|(\d+)\s*-\s*\d{1,2}(?:[.\s:：\-]|$))/i;
+
+  const groups: CdDiscGroup[] = [];
+  let hasAnyMarker = false;
+
+  const getOrCreateGroup = (discNum: string) => {
+    const parsedNum = Number(discNum);
+    const discLabel = `DISC ${Number.isFinite(parsedNum) && parsedNum > 0 ? parsedNum : discNum}`;
+    let existing = groups.find((g) => g.discLabel === discLabel);
+    if (!existing) {
+      existing = { discLabel, tracks: [] };
+      groups.push(existing);
+    }
+    return existing;
+  };
+
+  for (const track of cleanTracks) {
+    const trimmed = track.trim();
+    const headerMatch = trimmed.match(standaloneHeaderPattern);
+    if (headerMatch) {
+      const discNum =
+        headerMatch[1] || headerMatch[2] || headerMatch[3] || headerMatch[4] || "";
+      if (discNum) {
+        hasAnyMarker = true;
+        getOrCreateGroup(discNum);
+        continue;
+      }
+    }
+
+    const prefixMatch = trimmed.match(prefixedTrackPattern);
+    const prefixNum = prefixMatch?.[1] || prefixMatch?.[2] || prefixMatch?.[3] || "";
+    if (prefixNum) {
+      hasAnyMarker = true;
+      getOrCreateGroup(prefixNum).tracks.push(track);
+    } else if (groups.length > 0) {
+      groups[groups.length - 1].tracks.push(track);
+    } else {
+      groups.push({ discLabel: "", tracks: [track] });
+    }
+  }
+
+  const nonEmptyGroups = groups.filter((g) => g.tracks.length > 0);
+  if (!hasAnyMarker) {
+    return [{ discLabel: "", tracks: cleanTracks }];
+  }
+  return nonEmptyGroups;
+}
+
+export interface CdDiscEditorBucket {
+  discNumber: number;
+  lines: string[];
+}
+
+const CD_STANDALONE_HEADER_RE =
+  /^(?:DISC\s*(\d+)|CD\s*(\d+)|碟\s*(\d+)|第\s*(\d+)\s*碟)\s*[:：\-—.]*$/i;
+const CD_PREFIXED_TRACK_RE =
+  /^(?:(?:DISC|CD)\s*(\d+)\s*[-:：.]\s*\S+|D(\d+)\s*[-:：.]\s*\d+|(\d+)\s*-\s*\d{1,2}(?:[.\s:：\-]|$))/i;
+
+export function isCdStandaloneDiscHeader(line: string): boolean {
+  return CD_STANDALONE_HEADER_RE.test(line.trim());
+}
+
+export function parseCdDiscEditorBuckets(tracklist: string[]): CdDiscEditorBucket[] {
+  const list = Array.isArray(tracklist) ? tracklist : [];
+  const hasStandalone = list.some((t) => CD_STANDALONE_HEADER_RE.test(t.trim()));
+
+  if (hasStandalone) {
+    const buckets: CdDiscEditorBucket[] = [];
+    for (const line of list) {
+      const trimmed = line.trim();
+      if (CD_STANDALONE_HEADER_RE.test(trimmed)) {
+        buckets.push({ discNumber: buckets.length + 1, lines: [] });
+      } else if (buckets.length > 0) {
+        buckets[buckets.length - 1].lines.push(line);
+      } else if (trimmed.length > 0) {
+        buckets.push({ discNumber: 1, lines: [line] });
+      }
+    }
+    return buckets.length > 0 ? buckets : [{ discNumber: 1, lines: [] }];
+  }
+
+  const hasPrefixed = list.some((t) => CD_PREFIXED_TRACK_RE.test(t.trim()));
+  if (hasPrefixed) {
+    const byNum = new Map<number, string[]>();
+    const order: number[] = [];
+    for (const line of list) {
+      const trimmed = line.trim();
+      const m = trimmed.match(CD_PREFIXED_TRACK_RE);
+      const rawNum = m?.[1] || m?.[2] || m?.[3] || "";
+      const num = rawNum ? Number(rawNum) : order[order.length - 1] ?? 1;
+      const discNum = Number.isFinite(num) && num > 0 ? num : 1;
+      if (!byNum.has(discNum)) {
+        byNum.set(discNum, []);
+        order.push(discNum);
+      }
+      byNum.get(discNum)!.push(line);
+    }
+    if (order.length > 0) {
+      return order.map((n, idx) => ({
+        discNumber: idx + 1,
+        lines: byNum.get(n) ?? [],
+      }));
+    }
+  }
+
+  return [{ discNumber: 1, lines: [...list] }];
+}
+
+export function serializeCdDiscEditorBuckets(buckets: CdDiscEditorBucket[]): string[] {
+  if (buckets.length <= 1) {
+    return buckets[0]?.lines ?? [];
+  }
+  const out: string[] = [];
+  buckets.forEach((b, idx) => {
+    out.push(`Disc ${idx + 1}`, ...b.lines);
+  });
+  return out;
+}
+
 export interface VinylCardData {
   id: string;
   genre: string;
@@ -309,6 +709,9 @@ export interface VinylCardData {
   originalLabel: string;
   originalYear: string;
   originalRegion: string;
+  promoLabel?: string;
+  promoYear?: string;
+  promoRegion?: string;
   reissueLabel: string;
   reissueYear: string;
   reissueRegion: string;
@@ -324,6 +727,8 @@ export interface VinylCardData {
   tracklist: string[];
   lpTrackDisplayMode?: LpTrackDisplayMode;
   lpTrackColumns?: 1 | 2;
+  cdTrackDisplayMode?: CdTrackDisplayMode;
+  cdTrackColumns?: 1 | 2;
   musicalCharacteristics: string[];
   coverArtCredit: string;
   coverArtIllustration?: string;
@@ -333,6 +738,7 @@ export interface VinylCardData {
   moduleFonts?: Partial<Record<CardTextModuleId, CardFontPresetId>>;
   moduleFontSizes?: Partial<Record<CardTextModuleId, number>>;
   moduleTextAligns?: Partial<Record<CardTextModuleId, CardTextAlign>>;
+  moduleTextStyles?: Partial<Record<CardTextModuleId, CardTextStyle>>;
   paperStock: PaperStock;
   printSize: PrintSize;
   cardFormat?: "lp" | "cd";
@@ -357,6 +763,7 @@ export interface VinylCardData {
   lpHiddenModules?: CardTextModuleId[];
   lpMoreAlbums?: string[];
   moreAlbumsRadius?: number;
+  customTextModules?: CustomTextModule[];
   coverShadow: number | CoverShadowStyle;
   showCropMarks: boolean;
   communitySourceId?: string;
@@ -428,12 +835,22 @@ export const DEFAULT_CD_MODULE_ORDER: CardTextModuleId[] = [
   "moreAlbums",
 ];
 
-export function normalizeCdModuleOrder(order?: CardTextModuleId[]): CardTextModuleId[] {
-  const validSet = new Set<CardTextModuleId>(DEFAULT_CD_MODULE_ORDER);
+export function normalizeCdModuleOrder(
+  order?: CardTextModuleId[],
+  customModules?: CustomTextModule[]
+): CardTextModuleId[] {
+  const validBuiltins = new Set<CardTextModuleId>(DEFAULT_CD_MODULE_ORDER);
+  const customIds = Array.isArray(customModules)
+    ? customModules.map((m) => m.id)
+    : undefined;
+  const validCustomSet = customIds ? new Set<CardTextModuleId>(customIds) : null;
   const result: CardTextModuleId[] = [];
   if (Array.isArray(order)) {
     for (const id of order) {
-      if (validSet.has(id) && !result.includes(id)) {
+      const isValidCustom = isCustomTextModuleId(id)
+        ? validCustomSet === null || validCustomSet.has(id)
+        : false;
+      if ((validBuiltins.has(id) || isValidCustom) && !result.includes(id)) {
         result.push(id);
       }
     }
@@ -444,6 +861,13 @@ export function normalizeCdModuleOrder(order?: CardTextModuleId[]): CardTextModu
         result.splice(result.indexOf("moreAlbums"), 0, id);
       } else {
         result.push(id);
+      }
+    }
+  }
+  if (customIds) {
+    for (const cid of customIds) {
+      if (!result.includes(cid)) {
+        result.push(cid);
       }
     }
   }
@@ -465,9 +889,17 @@ export function cdModuleHasContent(
     | "coverArtNote"
     | "cdMoreAlbums"
     | "communityFieldSelections"
+    | "customTextModules"
   >,
   modId: CardTextModuleId
 ): boolean {
+  if (isCustomTextModuleId(modId)) {
+    const customMod = resolveCustomTextModule(card, modId);
+    return Boolean(
+      customMod &&
+        (customMod.title.trim().length > 0 || customMod.content.trim().length > 0)
+    );
+  }
   switch (modId) {
     case "tagline":
       return resolveEffectiveTagline(card).length > 0;
@@ -506,6 +938,7 @@ export function isCdModuleVisible(
     | "cdMoreAlbums"
     | "cdHiddenModules"
     | "communityFieldSelections"
+    | "customTextModules"
   >,
   modId: CardTextModuleId
 ): boolean {
@@ -516,19 +949,29 @@ export function isCdModuleVisible(
 export const DEFAULT_LP_MODULE_ORDER: CardTextModuleId[] = [
   "tagline",
   "editionInfo",
-  "awards",
   "tracks",
+  "awards",
   "characteristics",
   "coverCredit",
   "moreAlbums",
 ];
 
-export function normalizeLpModuleOrder(order?: CardTextModuleId[]): CardTextModuleId[] {
-  const validSet = new Set<CardTextModuleId>(DEFAULT_LP_MODULE_ORDER);
+export function normalizeLpModuleOrder(
+  order?: CardTextModuleId[],
+  customModules?: CustomTextModule[]
+): CardTextModuleId[] {
+  const validBuiltins = new Set<CardTextModuleId>(DEFAULT_LP_MODULE_ORDER);
+  const customIds = Array.isArray(customModules)
+    ? customModules.map((m) => m.id)
+    : undefined;
+  const validCustomSet = customIds ? new Set<CardTextModuleId>(customIds) : null;
   const result: CardTextModuleId[] = [];
   if (Array.isArray(order)) {
     for (const id of order) {
-      if (validSet.has(id) && !result.includes(id)) {
+      const isValidCustom = isCustomTextModuleId(id)
+        ? validCustomSet === null || validCustomSet.has(id)
+        : false;
+      if ((validBuiltins.has(id) || isValidCustom) && !result.includes(id)) {
         result.push(id);
       }
     }
@@ -536,6 +979,13 @@ export function normalizeLpModuleOrder(order?: CardTextModuleId[]): CardTextModu
   for (const id of DEFAULT_LP_MODULE_ORDER) {
     if (!result.includes(id)) {
       result.push(id);
+    }
+  }
+  if (customIds) {
+    for (const cid of customIds) {
+      if (!result.includes(cid)) {
+        result.push(cid);
+      }
     }
   }
   return result;
@@ -556,9 +1006,17 @@ export function lpModuleHasContent(
     | "coverArtNote"
     | "lpMoreAlbums"
     | "communityFieldSelections"
+    | "customTextModules"
   >,
   modId: CardTextModuleId
 ): boolean {
+  if (isCustomTextModuleId(modId)) {
+    const customMod = resolveCustomTextModule(card, modId);
+    return Boolean(
+      customMod &&
+        (customMod.title.trim().length > 0 || customMod.content.trim().length > 0)
+    );
+  }
   switch (modId) {
     case "tagline":
       return resolveEffectiveTagline(card).length > 0;
@@ -597,6 +1055,7 @@ export function isLpModuleVisible(
     | "lpMoreAlbums"
     | "lpHiddenModules"
     | "communityFieldSelections"
+    | "customTextModules"
   >,
   modId: CardTextModuleId
 ): boolean {
@@ -1160,6 +1619,9 @@ export const BLANK_CARD: VinylCardData = {
   originalLabel: "Original Label",
   originalYear: "1970",
   originalRegion: "JP",
+  promoLabel: "",
+  promoYear: "",
+  promoRegion: "",
   reissueLabel: "",
   reissueYear: "",
   reissueRegion: "",
@@ -1172,6 +1634,8 @@ export const BLANK_CARD: VinylCardData = {
   editionInfo: "在此填写唱片的压片版本、母带重刻工艺或装帧特点。",
   awardsAndReviews: ["媒体或榜单评价: 评分与简短引语"],
   tracklist: ["A1. 曲目名称", "A2. 曲目名称"],
+  lpTrackDisplayMode: "by-side",
+  lpTrackColumns: 2,
   musicalCharacteristics: [
     "在此撰写专辑的创作背景、录音阵容及曲风特点。",
   ],
@@ -1193,9 +1657,10 @@ export const BLANK_CARD: VinylCardData = {
   lpModuleOrder: [...DEFAULT_LP_MODULE_ORDER],
   lpHiddenModules: [],
   lpMoreAlbums: [],
+  customTextModules: [],
   moreAlbumsRadius: DEFAULT_MORE_ALBUMS_RADIUS_PCT,
   coverShadow: 0,
-  showCropMarks: false,
+  showCropMarks: true,
   updatedAt: Date.now(),
 };
 
@@ -1209,6 +1674,9 @@ export const BLANK_CD_CARD: VinylCardData = {
   originalLabel: "Label",
   originalYear: "2001",
   originalRegion: "JP",
+  promoLabel: "",
+  promoYear: "",
+  promoRegion: "",
   reissueLabel: "",
   reissueYear: "",
   reissueRegion: "",
@@ -1221,6 +1689,8 @@ export const BLANK_CD_CARD: VinylCardData = {
   editionInfo: "首版 CD ·  jewel case 装帧",
   awardsAndReviews: [],
   tracklist: ["1. Track One", "2. Track Two", "3. Track Three", "4. Track Four"],
+  cdTrackDisplayMode: "sequential",
+  cdTrackColumns: 2,
   musicalCharacteristics: [],
   coverArtIllustration: "",
   coverArtPhotography: "",
@@ -1251,15 +1721,29 @@ export const BLANK_CD_CARD: VinylCardData = {
   ],
   cdHiddenModules: [],
   cdMoreAlbums: [],
+  customTextModules: [],
   moreAlbumsRadius: DEFAULT_MORE_ALBUMS_RADIUS_PCT,
   coverShadow: 0,
-  showCropMarks: false,
+  showCropMarks: true,
   updatedAt: Date.now(),
 };
 
+function filterOutCustomRecordKeys<T>(
+  record?: Partial<Record<CardTextModuleId, T>>
+): Partial<Record<CardTextModuleId, T>> | undefined {
+  if (!record || typeof record !== "object") return record;
+  const cleaned: Partial<Record<CardTextModuleId, T>> = {};
+  for (const [k, v] of Object.entries(record)) {
+    if (!isCustomTextModuleId(k)) {
+      cleaned[k as BuiltinCardTextModuleId] = v as T;
+    }
+  }
+  return cleaned;
+}
+
 /**
- * Strips per-user private fields (purchase details & condition grade) and
- * heavy image arrays (more albums) before storing or displaying a card in
+ * Strips per-user private fields (purchase details, condition grade & custom text modules)
+ * and heavy image arrays (more albums) before storing or displaying a card in
  * the shared community gallery or moderation queue.
  */
 export function stripCardForCommunity(card: VinylCardData): VinylCardData {
@@ -1271,8 +1755,200 @@ export function stripCardForCommunity(card: VinylCardData): VinylCardData {
     recordGrade: "",
     cdMoreAlbums: [],
     lpMoreAlbums: [],
+    customTextModules: undefined,
+    cdModuleOrder: card.cdModuleOrder
+      ? card.cdModuleOrder.filter((id) => !isCustomTextModuleId(id))
+      : card.cdModuleOrder,
+    lpModuleOrder: card.lpModuleOrder
+      ? card.lpModuleOrder.filter((id) => !isCustomTextModuleId(id))
+      : card.lpModuleOrder,
+    cdHiddenModules: card.cdHiddenModules
+      ? card.cdHiddenModules.filter((id) => !isCustomTextModuleId(id))
+      : card.cdHiddenModules,
+    lpHiddenModules: card.lpHiddenModules
+      ? card.lpHiddenModules.filter((id) => !isCustomTextModuleId(id))
+      : card.lpHiddenModules,
+    moduleFonts: filterOutCustomRecordKeys(card.moduleFonts),
+    moduleFontSizes: filterOutCustomRecordKeys(card.moduleFontSizes),
+    moduleTextAligns: filterOutCustomRecordKeys(card.moduleTextAligns),
+    moduleTextStyles: filterOutCustomRecordKeys(card.moduleTextStyles),
     communityFieldSelections: undefined,
     communitySourceId: undefined,
   };
+}
+
+/**
+ * Resolves the primary release year for summary labels/filters/back-of-card:
+ * prioritizes 見本盤 (promoYear) since promos precede commercial pressings,
+ * then falls back to 首版 (originalYear) and 再版 (reissueYear).
+ */
+export function resolveDisplayYear(
+  card: Pick<VinylCardData, "promoYear" | "originalYear" | "reissueYear">
+): string {
+  return (
+    (card.promoYear ?? "").trim() ||
+    (card.originalYear ?? "").trim() ||
+    (card.reissueYear ?? "").trim()
+  );
+}
+
+/**
+ * Resolves the primary label name with 見本盤 -> 首版 -> 再版 priority.
+ */
+export function resolveDisplayLabel(
+  card: Pick<VinylCardData, "promoLabel" | "originalLabel" | "reissueLabel">
+): string {
+  return (
+    (card.promoLabel ?? "").trim() ||
+    (card.originalLabel ?? "").trim() ||
+    (card.reissueLabel ?? "").trim()
+  );
+}
+
+/**
+ * Resolves the primary release region with 見本盤 -> 首版 -> 再版 priority.
+ */
+export function resolveDisplayRegion(
+  card: Pick<VinylCardData, "promoRegion" | "originalRegion" | "reissueRegion">
+): string {
+  return (
+    (card.promoRegion ?? "").trim() ||
+    (card.originalRegion ?? "").trim() ||
+    (card.reissueRegion ?? "").trim()
+  );
+}
+
+const GENRE_SEPARATOR_REGEX = /[,，、/\\／＼;；·|｜]+/;
+const ARTIST_SEPARATOR_REGEX = /[,，、/\\／＼;；·|｜\r\n]+/;
+
+/**
+ * Normalizes a single genre or artist token for case-insensitive matching and deduplication.
+ */
+export function normalizeGenreKey(token: string): string {
+  return token.trim().toLowerCase();
+}
+
+function splitTokens(raw: string | undefined, separator: RegExp): string[] {
+  const input = (raw ?? "").trim();
+  if (!input) return [];
+  const seen = new Set<string>();
+  const tokens: string[] = [];
+  for (const part of input.split(separator)) {
+    const cleaned = part.trim();
+    if (!cleaned) continue;
+    const key = normalizeGenreKey(cleaned);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    tokens.push(cleaned);
+  }
+  return tokens;
+}
+
+/**
+ * Splits a card's raw genre string by common punctuation/separators while preserving
+ * spaces and intra-word connectors (e.g. "-", "&"), keeping original casing per token.
+ */
+export function parseGenreTokens(raw?: string): string[] {
+  return splitTokens(raw, GENRE_SEPARATOR_REGEX);
+}
+
+/**
+ * Formats a card's genre tokens with spaced slash separator (" / ") for consistent card display.
+ */
+export function formatGenreDisplay(raw?: string): string {
+  return parseGenreTokens(raw).join(" / ");
+}
+
+/**
+ * Splits a card's raw artist/personnel string by common punctuation/separators and newlines,
+ * preserving spaces and intra-word connectors (e.g. "-", "&") and original casing per token.
+ */
+export function parseArtistTokens(raw?: string): string[] {
+  return splitTokens(raw, ARTIST_SEPARATOR_REGEX);
+}
+
+function buildTokenFilterOptions(
+  rawValues: Array<string | undefined>,
+  parser: (raw?: string) => string[]
+): Array<{ key: string; label: string }> {
+  const buckets = new Map<
+    string,
+    { firstLabel: string; counts: Map<string, number>; order: string[] }
+  >();
+
+  for (const raw of rawValues) {
+    const tokens = parser(raw);
+    for (const token of tokens) {
+      const key = normalizeGenreKey(token);
+      let bucket = buckets.get(key);
+      if (!bucket) {
+        bucket = { firstLabel: token, counts: new Map(), order: [] };
+        buckets.set(key, bucket);
+      }
+      if (!bucket.counts.has(token)) {
+        bucket.order.push(token);
+      }
+      bucket.counts.set(token, (bucket.counts.get(token) ?? 0) + 1);
+    }
+  }
+
+  return Array.from(buckets.entries())
+    .map(([key, bucket]) => {
+      let bestLabel = bucket.firstLabel;
+      let bestCount = -1;
+      for (const variant of bucket.order) {
+        const count = bucket.counts.get(variant) ?? 0;
+        if (count > bestCount) {
+          bestCount = count;
+          bestLabel = variant;
+        }
+      }
+      return { key, label: bestLabel };
+    })
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/**
+ * Builds sorted, case-insensitively deduplicated genre filter options from multiple cards.
+ * Display label preserves original casing, choosing the most frequent variant (ties break by first seen).
+ */
+export function buildGenreFilterOptions(
+  rawGenres: Array<string | undefined>
+): Array<{ key: string; label: string }> {
+  return buildTokenFilterOptions(rawGenres, parseGenreTokens);
+}
+
+/**
+ * Builds sorted, case-insensitively deduplicated artist filter options from multiple cards.
+ * Display label preserves original casing, choosing the most frequent variant (ties break by first seen).
+ */
+export function buildArtistFilterOptions(
+  rawArtists: Array<string | undefined>
+): Array<{ key: string; label: string }> {
+  return buildTokenFilterOptions(rawArtists, parseArtistTokens);
+}
+
+/**
+ * Checks whether a card's raw genre string matches a selected lowercase genre filter key.
+ */
+export function cardMatchesGenreFilter(
+  rawGenre: string | undefined,
+  selectedGenreKey: string
+): boolean {
+  if (!selectedGenreKey || selectedGenreKey === "all") return true;
+  const target = normalizeGenreKey(selectedGenreKey);
+  return parseGenreTokens(rawGenre).some((tok) => normalizeGenreKey(tok) === target);
+}
+
+/**
+ * Checks whether a card's raw artist/personnel string matches a selected lowercase artist filter key.
+ */
+export function cardMatchesArtistFilter(
+  rawArtist: string | undefined,
+  selectedArtistKey: string
+): boolean {
+  if (!selectedArtistKey || selectedArtistKey === "all") return true;
+  const target = normalizeGenreKey(selectedArtistKey);
+  return parseArtistTokens(rawArtist).some((tok) => normalizeGenreKey(tok) === target);
 }
 

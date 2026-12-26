@@ -1,5 +1,10 @@
 const colorCache = new Map<string, string>();
-const DEFAULT_BAR_COLOR = "#C8C1B4";
+export const DEFAULT_BAR_COLOR = "#C8C1B4";
+export const DEFAULT_CD_BAR_COLOR = "#B8C2D1";
+
+export function getDefaultBarColor(format?: "lp" | "cd"): string {
+  return format === "cd" ? DEFAULT_CD_BAR_COLOR : DEFAULT_BAR_COLOR;
+}
 
 function rgbToHex(r: number, g: number, b: number): string {
   const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
@@ -16,8 +21,11 @@ function rgbToHex(r: number, g: number, b: number): string {
  * Extracts a representative dominant color from an already-loaded HTMLImageElement.
  * Favors mid-tone chromatic pixels when available; falls back to average gray for monochrome art.
  */
-export function extractDominantColorFromImage(img: HTMLImageElement | null): string {
-  if (!img) return DEFAULT_BAR_COLOR;
+export function extractDominantColorFromImage(
+  img: HTMLImageElement | null,
+  fallbackColor: string = DEFAULT_BAR_COLOR
+): string {
+  if (!img) return fallbackColor;
 
   try {
     const size = 32;
@@ -25,7 +33,7 @@ export function extractDominantColorFromImage(img: HTMLImageElement | null): str
     canvas.width = size;
     canvas.height = size;
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
-    if (!ctx) return DEFAULT_BAR_COLOR;
+    if (!ctx) return fallbackColor;
 
     ctx.drawImage(img, 0, 0, size, size);
     const { data } = ctx.getImageData(0, 0, size, size);
@@ -108,15 +116,18 @@ export function extractDominantColorFromImage(img: HTMLImageElement | null): str
     // Ignore CORS taint or canvas extraction issues
   }
 
-  return DEFAULT_BAR_COLOR;
+  return fallbackColor;
 }
 
 export function getCachedCoverColor(url: string): string | undefined {
   return colorCache.get(url);
 }
 
-export async function resolveCoverDominantColor(displayUrl: string): Promise<string> {
-  if (!displayUrl) return DEFAULT_BAR_COLOR;
+export async function resolveCoverDominantColor(
+  displayUrl: string,
+  fallbackColor: string = DEFAULT_BAR_COLOR
+): Promise<string> {
+  if (!displayUrl) return fallbackColor;
   const cached = colorCache.get(displayUrl);
   if (cached) return cached;
 
@@ -126,7 +137,7 @@ export async function resolveCoverDominantColor(displayUrl: string): Promise<str
       const img = new Image();
       img.crossOrigin = "anonymous";
       img.onload = () => {
-        const hex = extractDominantColorFromImage(img);
+        const hex = extractDominantColorFromImage(img, fallbackColor);
         colorCache.set(displayUrl, hex);
         resolve(hex);
       };
@@ -136,7 +147,7 @@ export async function resolveCoverDominantColor(displayUrl: string): Promise<str
           attempt(`/api/image-proxy?url=${encodeURIComponent(targetUrl)}`);
           return;
         }
-        resolve(DEFAULT_BAR_COLOR);
+        resolve(fallbackColor);
       };
       img.src = targetUrl;
     };

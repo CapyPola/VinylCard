@@ -196,6 +196,7 @@ export interface DomTextMeasureOptions {
   fontSizePx: number;
   lineHeightPx: number;
   fontWeight: number;
+  fontStyle?: "normal" | "italic";
   letterSpacingPx?: number;
   tabularNums?: boolean;
   whiteSpace?: "pre-line" | "pre-wrap" | "normal";
@@ -431,6 +432,7 @@ export function measureDomWrappedLines(opts: DomTextMeasureOptions): MeasuredLin
     fontSizePx,
     lineHeightPx,
     fontWeight,
+    fontStyle = "normal",
     letterSpacingPx = 0,
     tabularNums = false,
     whiteSpace = "pre-line",
@@ -478,6 +480,7 @@ export function measureDomWrappedLines(opts: DomTextMeasureOptions): MeasuredLin
   box.style.fontSize = `${fontSizePx}px`;
   box.style.lineHeight = `${lineHeightPx}px`;
   box.style.fontWeight = String(fontWeight);
+  box.style.fontStyle = fontStyle;
   box.style.letterSpacing = letterSpacingPx ? `${letterSpacingPx}px` : "normal";
   box.style.fontVariantNumeric = tabularNums ? "tabular-nums" : "normal";
   box.style.whiteSpace = whiteSpace;
@@ -687,6 +690,7 @@ export interface DrawAlignedLineOptions {
   fontSizePx: number;
   align: CardTextAlign;
   baseLetterSpacingPx?: number;
+  underline?: boolean;
 }
 
 /**
@@ -703,8 +707,18 @@ export function drawMeasuredLine(opts: DrawAlignedLineOptions): void {
     fontSizePx,
     align,
     baseLetterSpacingPx = 0,
+    underline = false,
   } = opts;
   if (!line.text) return;
+
+  const drawUnderlineBar = (startX: number, width: number) => {
+    if (!underline || width <= 0.5) return;
+    const prevFill = ctx.fillStyle;
+    const thickness = Math.max(0.75, fontSizePx * 0.068);
+    const lineY = centerY + fontSizePx * 0.44;
+    ctx.fillRect(startX, lineY, width, thickness);
+    ctx.fillStyle = prevFill;
+  };
 
   if (align === "justify" && !line.isParagraphEnd && maxWidth > 0) {
     drawJustifiedLine(
@@ -716,6 +730,7 @@ export function drawMeasuredLine(opts: DrawAlignedLineOptions): void {
       fontSizePx,
       baseLetterSpacingPx
     );
+    drawUnderlineBar(x, maxWidth);
     setCanvasLetterSpacing(ctx, 0);
     return;
   }
@@ -751,6 +766,7 @@ export function drawMeasuredLine(opts: DrawAlignedLineOptions): void {
 
   const clampedAfter = ctx.measureText(line.text).width;
   const shouldUseMaxWidthArg = clampedAfter > maxWidth + 0.5;
+  const drawnW = shouldUseMaxWidthArg ? maxWidth : clampedAfter;
 
   if (align === "center") {
     ctx.textAlign = "center";
@@ -759,6 +775,7 @@ export function drawMeasuredLine(opts: DrawAlignedLineOptions): void {
     } else {
       ctx.fillText(line.text, x + maxWidth / 2, centerY);
     }
+    drawUnderlineBar(x + (maxWidth - drawnW) / 2, drawnW);
   } else if (align === "right") {
     ctx.textAlign = "right";
     if (shouldUseMaxWidthArg) {
@@ -766,6 +783,7 @@ export function drawMeasuredLine(opts: DrawAlignedLineOptions): void {
     } else {
       ctx.fillText(line.text, x + maxWidth, centerY);
     }
+    drawUnderlineBar(x + maxWidth - drawnW, drawnW);
   } else {
     ctx.textAlign = "left";
     if (shouldUseMaxWidthArg) {
@@ -773,6 +791,7 @@ export function drawMeasuredLine(opts: DrawAlignedLineOptions): void {
     } else {
       ctx.fillText(line.text, x, centerY);
     }
+    drawUnderlineBar(x, drawnW);
   }
 
   setCanvasLetterSpacing(ctx, 0);
@@ -789,6 +808,7 @@ export function drawAlignedLinesBlock(opts: {
   fontSizePx: number;
   align: CardTextAlign;
   baseLetterSpacingPx?: number;
+  underline?: boolean;
 }): number {
   const {
     ctx,
@@ -801,6 +821,7 @@ export function drawAlignedLinesBlock(opts: {
     fontSizePx,
     align,
     baseLetterSpacingPx = 0,
+    underline = false,
   } = opts;
   ctx.textBaseline = "middle";
   lines.forEach((line, i) => {
@@ -814,7 +835,136 @@ export function drawAlignedLinesBlock(opts: {
       fontSizePx,
       align,
       baseLetterSpacingPx,
+      underline,
     });
   });
   return startY + lines.length * lineHeightPx;
 }
+
+export const BADGE_FONT_FAMILY =
+  '"Plus Jakarta Sans", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif';
+
+export interface CenteredBadgeTextPosition {
+  drawX: number;
+  drawY: number;
+}
+
+const badgeLayoutCache = new Map<string, CenteredBadgeTextPosition>();
+let badgeMeasureCtx: CanvasRenderingContext2D | null = null;
+
+/**
+ * Computes exact optical ink-center coordinates using Canvas actualBoundingBox
+ * metrics so CJK glyphs (首 / 再 / 見本) are centered geometrically inside circles
+ * and pills instead of inheriting Latin primary-font vertical metrics.
+ * Intended for left/start horizontal alignment and alphabetic baseline.
+ */
+export function computeCenteredBadgeTextPosition(
+  text: string,
+  centerX: number,
+  centerY: number,
+  fontSizePx: number,
+  fontWeight: number,
+  fontFamily: string = BADGE_FONT_FAMILY
+): CenteredBadgeTextPosition {
+  const key = `${text}|${fontSizePx}|${fontWeight}|${fontFamily}`;
+  const cached = badgeLayoutCache.get(key);
+  if (cached) {
+    return {
+      drawX: centerX + cached.drawX,
+      drawY: centerY + cached.drawY,
+    };
+  }
+  if (typeof document === "undefined") {
+    return { drawX: centerX, drawY: centerY };
+  }
+  if (!badgeMeasureCtx) {
+    const canvas = document.createElement("canvas");
+    badgeMeasureCtx = canvas.getContext("2d");
+  }
+  const ctx = badgeMeasureCtx;
+  if (!ctx) {
+    return { drawX: centerX, drawY: centerY };
+  }
+
+  ctx.save();
+  ctx.font = `${fontWeight} ${fontSizePx}px ${fontFamily}`;
+  const c = ctx as CanvasRenderingContext2D & { letterSpacing?: string };
+  if ("letterSpacing" in c) {
+    c.letterSpacing = "0px";
+  }
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  const m = ctx.measureText(text);
+  ctx.restore();
+
+  const hasBox =
+    typeof m.actualBoundingBoxAscent === "number" &&
+    typeof m.actualBoundingBoxDescent === "number" &&
+    typeof m.actualBoundingBoxLeft === "number" &&
+    typeof m.actualBoundingBoxRight === "number" &&
+    m.actualBoundingBoxAscent + m.actualBoundingBoxDescent > 0;
+
+  if (!hasBox) {
+    return {
+      drawX: centerX - m.width / 2,
+      drawY: centerY + fontSizePx * 0.35,
+    };
+  }
+
+  const offsetX = -(m.actualBoundingBoxRight - m.actualBoundingBoxLeft) / 2;
+  const offsetY = (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
+
+  if (document.fonts?.status === "loaded") {
+    badgeLayoutCache.set(key, { drawX: offsetX, drawY: offsetY });
+  }
+
+  return {
+    drawX: centerX + offsetX,
+    drawY: centerY + offsetY,
+  };
+}
+
+/**
+ * Draws optically centered badge text directly onto a Canvas2D context using
+ * live actualBoundingBox measurement at the target export/texture resolution.
+ */
+export function drawCenteredBadgeText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  centerX: number,
+  centerY: number,
+  fontSizePx: number,
+  fontWeight: number,
+  fontFamily: string,
+  color: string
+): void {
+  ctx.save();
+  ctx.font = `${fontWeight} ${fontSizePx}px ${fontFamily}`;
+  const c = ctx as CanvasRenderingContext2D & { letterSpacing?: string };
+  if ("letterSpacing" in c) {
+    c.letterSpacing = "0px";
+  }
+  ctx.fillStyle = color;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  const m = ctx.measureText(text);
+
+  const hasBox =
+    typeof m.actualBoundingBoxAscent === "number" &&
+    typeof m.actualBoundingBoxDescent === "number" &&
+    typeof m.actualBoundingBoxLeft === "number" &&
+    typeof m.actualBoundingBoxRight === "number" &&
+    m.actualBoundingBoxAscent + m.actualBoundingBoxDescent > 0;
+
+  if (hasBox) {
+    const drawX = centerX - (m.actualBoundingBoxRight - m.actualBoundingBoxLeft) / 2;
+    const drawY = centerY + (m.actualBoundingBoxAscent - m.actualBoundingBoxDescent) / 2;
+    ctx.fillText(text, drawX, drawY);
+  } else {
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, centerX, centerY);
+  }
+  ctx.restore();
+}
+

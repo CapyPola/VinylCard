@@ -10,10 +10,9 @@ import {
   MousePointerClick,
   Printer,
   Sparkles,
-  X,
 } from "lucide-react";
 import type { ReleaseUpdateEntry } from "../utils/dbApiClient";
-import { MarkdownRenderer } from "./MarkdownRenderer";
+import { ReleaseUpdateModal } from "./ReleaseUpdateModal";
 
 interface TutorialModalProps {
   open: boolean;
@@ -142,7 +141,6 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({
     computeBrandMinimizeDelta()
   );
   const [releaseModalOpen, setReleaseModalOpen] = useState(false);
-  const [selectedReleaseId, setSelectedReleaseId] = useState<string>("");
 
   const releaseList = useMemo<ReleaseUpdateEntry[]>(() => {
     if (releases.length > 0) return releases;
@@ -151,12 +149,6 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({
   }, [releases, latestRelease]);
 
   const activeLatest = latestRelease ?? releaseList[0] ?? FALLBACK_RELEASE;
-  const activeDetailRelease = useMemo(() => {
-    if (!selectedReleaseId) return activeLatest;
-    return (
-      releaseList.find((item) => item.id === selectedReleaseId) ?? activeLatest
-    );
-  }, [releaseList, selectedReleaseId, activeLatest]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -169,8 +161,23 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({
   useEffect(() => {
     if (!open) {
       setReleaseModalOpen(false);
-      setSelectedReleaseId("");
     }
+  }, [open]);
+
+  // Lock background page scrolling while the tutorial modal is open
+  useEffect(() => {
+    if (!open || typeof document === "undefined") return;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevBodyOverscroll = document.body.style.overscrollBehavior;
+    document.body.style.overflow = "hidden";
+    document.documentElement.style.overflow = "hidden";
+    document.body.style.overscrollBehavior = "none";
+    return () => {
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overscrollBehavior = prevBodyOverscroll;
+    };
   }, [open]);
 
   const handleCloseWithMinimize = () => {
@@ -232,42 +239,31 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({
               className="am-glass-dropdown backdrop-blur-[60px] backdrop-saturate-[220%] pointer-events-auto flex max-h-[88vh] w-full max-w-[660px] flex-col overflow-hidden rounded-3xl"
             >
               {/* Header */}
-              <div className="flex shrink-0 items-center justify-between gap-4 border-b border-black/[0.08] px-6 py-4 dark:border-white/[0.1]">
-                <div className="flex min-w-0 items-center gap-3">
-                  <img
-                    src="https://bu.dusays.com/2025/12/28/695147de20c81.jpg"
-                    alt="VinylCard"
-                    className="h-9 w-9 shrink-0 rounded-xl object-cover ring-1 ring-black/10 dark:ring-white/15"
-                  />
-                  <div className="min-w-0">
-                    <h2
-                      style={{ fontFamily: "var(--font-display)" }}
-                      className="truncate text-base font-bold text-[#1D1D1F] dark:text-[#F5F5F7]"
-                    >
-                      欢迎来到VinylCard唱片社区
-                    </h2>
-                    <p className="mt-0.5 truncate text-xs text-[#6E6E73] dark:text-[#98989D]">
-                      三步制作实体黑胶 / CD 收藏卡，支持实时交互与 3D 检视
-                    </p>
-                  </div>
+              <div className="flex shrink-0 items-center gap-3 border-b border-black/[0.08] px-5 py-3.5 sm:px-6 sm:py-4 dark:border-white/[0.1]">
+                <img
+                  src="https://bu.dusays.com/2025/12/28/695147de20c81.jpg"
+                  alt="VinylCard"
+                  className="h-9 w-9 shrink-0 rounded-xl object-cover ring-1 ring-black/10 dark:ring-white/15"
+                />
+                <div className="min-w-0 flex-1">
+                  <h2
+                    style={{ fontFamily: "var(--font-display)" }}
+                    className="truncate text-[15.5px] leading-snug font-bold text-[#1D1D1F] sm:text-base dark:text-[#F5F5F7]"
+                  >
+                    欢迎来到VinylCard唱片社区
+                  </h2>
+                  <p className="mt-0.5 hidden truncate text-xs text-[#6E6E73] sm:block dark:text-[#98989D]">
+                    三步制作实体黑胶 / CD 收藏卡，支持实时交互与 3D 检视
+                  </p>
                 </div>
-                <button
-                  type="button"
-                  aria-label="关闭操作教程弹窗"
-                  onClick={handleCloseWithMinimize}
-                  className="am-glass-btn flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
-                >
-                  <X className="h-4 w-4" />
-                </button>
               </div>
 
               {/* Visual Workflow Overview + Interactive Tour Callout */}
-              <div className="no-scrollbar flex-1 space-y-5 overflow-y-auto px-6 py-5">
+              <div className="no-scrollbar flex-1 space-y-5 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6 sm:py-5">
                 {/* Clickable Release Notes Summary Tag */}
                 <button
                   type="button"
                   onClick={() => {
-                    setSelectedReleaseId(activeLatest.id);
                     setReleaseModalOpen(true);
                   }}
                   className="group flex w-full cursor-pointer items-center justify-between gap-3 rounded-2xl border border-black/[0.08] bg-black/[0.03] px-4 py-3 text-left transition-all hover:border-black/[0.14] hover:bg-black/[0.05] dark:border-white/[0.1] dark:bg-white/[0.045] dark:hover:border-white/[0.18] dark:hover:bg-white/[0.075]"
@@ -381,131 +377,39 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({
               </div>
 
               {/* Footer Copyright, Version & Action */}
-              <div className="flex shrink-0 flex-wrap items-end justify-between gap-3 border-t border-black/[0.08] px-6 py-3.5 dark:border-white/[0.1]">
-                <div className="text-xs text-[#6E6E73] tabular-nums dark:text-[#98989D]">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-black/[0.08] px-5 py-3.5 sm:items-end sm:px-6 dark:border-white/[0.1]">
+                <div className="order-1 min-w-0 text-[11.5px] leading-snug text-[#6E6E73] tabular-nums sm:order-2 sm:text-xs dark:text-[#98989D]">
                   <span className="font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
                     © 2026 CapyPola
                   </span>
                   <span className="mx-1.5 opacity-50">·</span>
-                  <span>版本号：{activeLatest.version}</span>
+                  <span className="whitespace-nowrap">版本号：{activeLatest.version}</span>
                 </div>
 
-                <div className="flex flex-col items-end gap-1.5 text-right">
+                <div className="order-2 shrink-0 sm:order-1 sm:flex sm:w-full sm:justify-end">
                   <button
                     type="button"
                     onClick={handleCloseWithMinimize}
-                    className="am-glass-btn inline-flex h-8 items-center rounded-full px-4 text-xs font-medium"
+                    className="am-glass-btn inline-flex h-8 shrink-0 items-center rounded-full px-4 text-xs font-medium whitespace-nowrap"
                   >
-                    直接开始制作
+                    开始制作
                   </button>
-                  <span className="text-[11px] text-[#6E6E73] dark:text-[#98989D]">
-                    收起后可随时点击左上角「VinylCard」标题再次查看本指南
-                  </span>
                 </div>
+
+                <span className="order-3 w-full text-left text-[11px] leading-snug text-[#6E6E73] sm:w-auto sm:text-right dark:text-[#98989D]">
+                  收起后可随时点击左上角「VinylCard」标题再次查看本指南
+                </span>
               </div>
             </motion.div>
           </div>
 
-          {/* Release Update Markdown Details Modal */}
-          <AnimatePresence>
-            {releaseModalOpen && (
-              <React.Fragment key="tutorial-release-detail-portal">
-                <motion.div
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                  onClick={() => setReleaseModalOpen(false)}
-                  className="fixed inset-0 z-[105] bg-black/28 dark:bg-black/55"
-                />
-                <div className="pointer-events-none fixed inset-0 z-[106] flex items-center justify-center p-4 sm:p-6">
-                  <motion.div
-                    initial={{ opacity: 0, scale: 0.96, y: 8 }}
-                    animate={{ opacity: 1, scale: 1, y: 0 }}
-                    exit={{ opacity: 0, scale: 0.96, y: 8 }}
-                    transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-                    onClick={(e) => e.stopPropagation()}
-                    role="dialog"
-                    aria-modal="true"
-                    aria-label="版本更新详情"
-                    style={{
-                      backdropFilter: "blur(60px) saturate(220%)",
-                      WebkitBackdropFilter: "blur(60px) saturate(220%)",
-                    }}
-                    className="am-glass-dropdown backdrop-blur-[60px] backdrop-saturate-[220%] pointer-events-auto flex max-h-[84vh] w-full max-w-[600px] flex-col overflow-hidden rounded-3xl"
-                  >
-                    <div className="flex shrink-0 items-center justify-between gap-3 border-b border-black/[0.08] px-5 py-3.5 dark:border-white/[0.1]">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="inline-flex items-center rounded-full bg-[#007AFF]/12 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-[#007AFF] tabular-nums dark:bg-[#0A84FF]/20 dark:text-[#64D2FF]">
-                            {activeDetailRelease.version}
-                          </span>
-                          <h3 className="truncate text-sm font-bold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                            {activeDetailRelease.title || "版本更新说明"}
-                          </h3>
-                        </div>
-                        <div className="mt-0.5 text-[11px] text-[#6E6E73] tabular-nums dark:text-[#98989D]">
-                          发布时间：{formatReleaseDate(activeDetailRelease.publishedAt) || "近期"}
-                          {activeDetailRelease.authorName
-                            ? ` · 发布者 ${activeDetailRelease.authorName}`
-                            : ""}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        aria-label="关闭更新详情"
-                        onClick={() => setReleaseModalOpen(false)}
-                        className="am-glass-btn flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
-                      >
-                        <X className="h-4 w-4" />
-                      </button>
-                    </div>
-
-                    {releaseList.length > 1 && (
-                      <div className="vc-db-scrollbar flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-black/[0.06] px-5 py-2.5 dark:border-white/[0.08]">
-                        {releaseList.map((rel) => {
-                          const active = rel.id === activeDetailRelease.id;
-                          return (
-                            <button
-                              key={rel.id}
-                              type="button"
-                              onClick={() => setSelectedReleaseId(rel.id)}
-                              className={`shrink-0 rounded-full px-3 py-1 font-mono text-[11px] font-semibold transition-colors ${
-                                active
-                                  ? "bg-[#1D1D1F] text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
-                                  : "bg-black/[0.05] text-[#6E6E73] hover:bg-black/[0.09] hover:text-[#1D1D1F] dark:bg-white/[0.08] dark:text-[#98989D] dark:hover:bg-white/[0.14] dark:hover:text-[#F5F5F7]"
-                              }`}
-                            >
-                              {rel.version}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    <div className="vc-db-scrollbar flex-1 overflow-y-auto px-5 py-4">
-                      {activeDetailRelease.summary && (
-                        <div className="mb-4 rounded-2xl border border-black/[0.06] bg-black/[0.025] px-4 py-2.5 text-xs leading-relaxed text-[#3A3A3C] dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-[#D1D1D6]">
-                          {activeDetailRelease.summary}
-                        </div>
-                      )}
-                      <MarkdownRenderer content={activeDetailRelease.contentMd} />
-                    </div>
-
-                    <div className="flex shrink-0 items-center justify-end border-t border-black/[0.08] px-5 py-3 dark:border-white/[0.1]">
-                      <button
-                        type="button"
-                        onClick={() => setReleaseModalOpen(false)}
-                        className="am-glass-btn-contrast rounded-full px-4 py-1.5 text-xs font-semibold"
-                      >
-                        我知道了
-                      </button>
-                    </div>
-                  </motion.div>
-                </div>
-              </React.Fragment>
-            )}
-          </AnimatePresence>
+          <ReleaseUpdateModal
+            open={releaseModalOpen}
+            onClose={() => setReleaseModalOpen(false)}
+            releases={releaseList}
+            initialReleaseId={activeLatest.id}
+            zIndexBase={105}
+          />
         </React.Fragment>
       )}
     </AnimatePresence>,

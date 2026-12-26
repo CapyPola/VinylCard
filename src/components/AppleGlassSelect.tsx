@@ -259,6 +259,7 @@ export interface AppleGlassSelectOption<T extends string | number = string> {
   description?: string;
   swatchHex?: string;
   fontFamily?: string;
+  group?: string;
 }
 
 interface AppleGlassSelectProps<T extends string | number> {
@@ -267,6 +268,8 @@ interface AppleGlassSelectProps<T extends string | number> {
   onChange: (value: T) => void;
   ariaLabel?: string;
   size?: "xs" | "sm" | "md";
+  shape?: "rounded" | "pill";
+  compactText?: boolean;
   menuPlacement?: "bottom" | "top";
   triggerVariant?: "input" | "transparent";
   className?: string;
@@ -278,6 +281,8 @@ export function AppleGlassSelect<T extends string | number>({
   onChange,
   ariaLabel,
   size = "md",
+  shape = "rounded",
+  compactText = false,
   menuPlacement = "bottom",
   triggerVariant = "input",
   className = "",
@@ -308,10 +313,10 @@ export function AppleGlassSelect<T extends string | number>({
               : "am-glass-input data-[state=open]:!border-black/[0.18] data-[state=open]:!bg-black/[0.085] dark:data-[state=open]:!border-white/[0.24] dark:data-[state=open]:!bg-white/[0.13]"
           } ${
             size === "xs"
-              ? "h-7 rounded-lg px-2.5 text-[11px] font-medium"
+              ? `h-7 px-2.5 text-[11px] font-medium ${shape === "pill" ? "rounded-full" : "rounded-lg"}`
               : size === "sm"
-                ? "h-8 rounded-xl px-3 text-xs font-medium"
-                : "h-9 rounded-xl px-3.5 text-sm font-medium"
+                ? `h-8 px-3 text-xs font-medium ${shape === "pill" ? "rounded-full" : "rounded-xl"}`
+                : `h-9 px-3.5 font-medium ${shape === "pill" ? "rounded-full" : "rounded-xl"} ${compactText || shape === "pill" ? "text-xs" : "text-sm"}`
           }`}
         >
           <div className="min-w-0 flex-1 truncate">
@@ -374,14 +379,14 @@ export function AppleGlassSelect<T extends string | number>({
                 >
                   <Select.Viewport className="no-scrollbar max-h-[320px] overflow-y-auto">
                     <FluidMenuList open={open} itemCount={options.length}>
-                      {(registerItem) =>
-                        options.map((opt, idx) => (
+                      {(registerItem) => {
+                        const renderOptionItem = (opt: AppleGlassSelectOption<T>, idx: number) => (
                           <Select.Item
                             key={String(opt.value)}
                             value={String(opt.value)}
                             {...registerItem(idx)}
                             className={`relative z-10 flex w-full cursor-pointer select-none items-center justify-between gap-2.5 rounded-[10px] px-3 text-left outline-none transition-colors data-[state=checked]:bg-black/[0.06] dark:data-[state=checked]:bg-white/[0.11] ${
-                              opt.description ? "py-2.5" : "min-h-[36px] py-2"
+                              opt.description ? "py-2.5" : "min-h-[34px] py-1.5"
                             }`}
                           >
                             <div className="flex min-w-0 items-center gap-2.5">
@@ -413,8 +418,47 @@ export function AppleGlassSelect<T extends string | number>({
                               <Check className="h-3.5 w-3.5" />
                             </Select.ItemIndicator>
                           </Select.Item>
-                        ))
-                      }
+                        );
+
+                        const hasGroups = options.some((opt) => Boolean(opt.group));
+                        if (!hasGroups) {
+                          return options.map((opt, idx) => renderOptionItem(opt, idx));
+                        }
+
+                        const groups: Array<{
+                          label: string;
+                          items: Array<{ opt: AppleGlassSelectOption<T>; idx: number }>;
+                        }> = [];
+                        const groupMap = new Map<string, Array<{ opt: AppleGlassSelectOption<T>; idx: number }>>();
+                        options.forEach((opt, idx) => {
+                          const key = opt.group || "";
+                          let list = groupMap.get(key);
+                          if (!list) {
+                            list = [];
+                            groupMap.set(key, list);
+                            groups.push({ label: key, items: list });
+                          }
+                          list.push({ opt, idx });
+                        });
+
+                        return groups.map((grp, grpIdx) => (
+                          <Select.Group
+                            key={grp.label || `group-${grpIdx}`}
+                            className={
+                              grpIdx > 0
+                                ? "mt-1.5 border-t border-black/[0.07] pt-1.5 dark:border-white/[0.09]"
+                                : ""
+                            }
+                          >
+                            {grp.label && (
+                              <Select.Label className="relative z-10 px-3 pt-1 pb-1 text-[10.5px] font-semibold tracking-wider text-[#6E6E73] select-none dark:text-[#98989D]">
+                                {grp.label}
+                              </Select.Label>
+                            )}
+                            {grp.items.map(({ opt, idx }) => renderOptionItem(opt, idx))}
+                          </Select.Group>
+                        ));
+                      }}
                     </FluidMenuList>
                   </Select.Viewport>
                 </motion.div>

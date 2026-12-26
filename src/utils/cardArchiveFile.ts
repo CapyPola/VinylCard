@@ -9,7 +9,9 @@ import {
   resolveShowSpineText,
   resolveSpineDisplayMode,
   resolveSpineTextColor,
+  sanitizeCustomTextModules,
   type CardTextAlign,
+  type CardTextStyle,
   type CardTextModuleId,
   type VinylCardData,
 } from "../types/card";
@@ -134,6 +136,9 @@ function sanitizeImportedCard(raw: Partial<VinylCardData>): VinylCardData {
     originalYear: typeof raw.originalYear === "string" ? raw.originalYear : "",
     originalRegion:
       typeof raw.originalRegion === "string" ? raw.originalRegion : "JP",
+    promoLabel: typeof raw.promoLabel === "string" ? raw.promoLabel : "",
+    promoYear: typeof raw.promoYear === "string" ? raw.promoYear : "",
+    promoRegion: typeof raw.promoRegion === "string" ? raw.promoRegion : "",
     reissueLabel: typeof raw.reissueLabel === "string" ? raw.reissueLabel : "",
     reissueYear: typeof raw.reissueYear === "string" ? raw.reissueYear : "",
     reissueRegion: typeof raw.reissueRegion === "string" ? raw.reissueRegion : "",
@@ -150,10 +155,15 @@ function sanitizeImportedCard(raw: Partial<VinylCardData>): VinylCardData {
       ? raw.awardsAndReviews.map(String)
       : [],
     tracklist: Array.isArray(raw.tracklist) ? raw.tracklist.map(String) : [],
-    lpTrackDisplayMode: raw.lpTrackDisplayMode === "by-side" ? "by-side" : "sequential",
+    lpTrackDisplayMode: raw.lpTrackDisplayMode === "sequential" ? "sequential" : "by-side",
     lpTrackColumns:
       raw.lpTrackColumns === 1 || raw.lpTrackColumns === 2
         ? raw.lpTrackColumns
+        : undefined,
+    cdTrackDisplayMode: raw.cdTrackDisplayMode === "by-disc" ? "by-disc" : "sequential",
+    cdTrackColumns:
+      raw.cdTrackColumns === 1 || raw.cdTrackColumns === 2
+        ? raw.cdTrackColumns
         : undefined,
     musicalCharacteristics: Array.isArray(raw.musicalCharacteristics)
       ? raw.musicalCharacteristics.map(String)
@@ -225,16 +235,28 @@ function sanitizeImportedCard(raw: Partial<VinylCardData>): VinylCardData {
     showCdCover: raw.showCdCover ?? true,
     showLpCover: raw.showLpCover ?? true,
     coverRadius: resolveCoverRadiusPct(raw),
-    cdModuleOrder: normalizeCdModuleOrder(raw.cdModuleOrder as CardTextModuleId[] | undefined),
-    cdHiddenModules: Array.isArray(raw.cdHiddenModules)
-      ? (raw.cdHiddenModules as CardTextModuleId[])
-      : [],
-    cdMoreAlbums: Array.isArray(raw.cdMoreAlbums) ? raw.cdMoreAlbums.map(String) : [],
-    lpModuleOrder: normalizeLpModuleOrder(raw.lpModuleOrder as CardTextModuleId[] | undefined),
-    lpHiddenModules: Array.isArray(raw.lpHiddenModules)
-      ? (raw.lpHiddenModules as CardTextModuleId[])
-      : [],
-    lpMoreAlbums: Array.isArray(raw.lpMoreAlbums) ? raw.lpMoreAlbums.map(String) : [],
+    ...((): Partial<VinylCardData> => {
+      const customTextModules = sanitizeCustomTextModules(raw.customTextModules);
+      return {
+        customTextModules,
+        cdModuleOrder: normalizeCdModuleOrder(
+          raw.cdModuleOrder as CardTextModuleId[] | undefined,
+          customTextModules
+        ),
+        cdHiddenModules: Array.isArray(raw.cdHiddenModules)
+          ? (raw.cdHiddenModules as CardTextModuleId[])
+          : [],
+        cdMoreAlbums: Array.isArray(raw.cdMoreAlbums) ? raw.cdMoreAlbums.map(String) : [],
+        lpModuleOrder: normalizeLpModuleOrder(
+          raw.lpModuleOrder as CardTextModuleId[] | undefined,
+          customTextModules
+        ),
+        lpHiddenModules: Array.isArray(raw.lpHiddenModules)
+          ? (raw.lpHiddenModules as CardTextModuleId[])
+          : [],
+        lpMoreAlbums: Array.isArray(raw.lpMoreAlbums) ? raw.lpMoreAlbums.map(String) : [],
+      };
+    })(),
     moreAlbumsRadius: resolveMoreAlbumsRadiusPct(raw),
     moduleFonts:
       raw.moduleFonts && typeof raw.moduleFonts === "object"
@@ -251,6 +273,21 @@ function sanitizeImportedCard(raw: Partial<VinylCardData>): VinylCardData {
               ([, v]) => v === "left" || v === "center" || v === "right" || v === "justify"
             )
           ) as Partial<Record<CardTextModuleId, CardTextAlign>>
+        : {},
+    moduleTextStyles:
+      raw.moduleTextStyles && typeof raw.moduleTextStyles === "object"
+        ? (Object.fromEntries(
+            Object.entries(raw.moduleTextStyles)
+              .filter(([, v]) => v && typeof v === "object")
+              .map(([k, v]) => {
+                const s = v as CardTextStyle;
+                const cleaned: CardTextStyle = {};
+                if (typeof s.bold === "boolean") cleaned.bold = s.bold;
+                if (typeof s.italic === "boolean") cleaned.italic = s.italic;
+                if (typeof s.underline === "boolean") cleaned.underline = s.underline;
+                return [k, cleaned];
+              })
+          ) as Partial<Record<CardTextModuleId, CardTextStyle>>)
         : {},
     coverShadow: resolveCoverShadowStrength(raw.coverShadow),
     showCropMarks: Boolean(raw.showCropMarks),

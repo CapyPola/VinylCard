@@ -5,6 +5,7 @@ import {
   AlignJustify,
   AlignLeft,
   AlignRight,
+  Bold,
   BookmarkPlus,
   Check,
   Compass,
@@ -13,11 +14,13 @@ import {
   FilePlus2,
   FolderPlus,
   HelpCircle,
+  Italic,
   Library,
   Menu,
   MessageSquare,
   PenLine,
   Printer,
+  Underline,
   Upload,
   X,
   ZoomIn,
@@ -27,26 +30,32 @@ import {
   BLANK_CARD,
   BLANK_CD_CARD,
   CARD_FONT_OPTIONS,
-  CARD_TEXT_MODULE_LABELS,
   clampLpSpineThicknessMm,
+  getCardTextModuleLabel,
   getEffectiveCardDimensions,
+  isCustomTextModuleId,
   MODULE_FONT_SIZE_OPTIONS,
   normalizeCdModuleOrder,
   normalizeLpModuleOrder,
   parseLegacyCoverArtCredit,
   resolveCoverRadiusPct,
   resolveCoverShadowStrength,
+  resolveCustomTextModule,
   resolveEffectiveAwards,
   resolveEffectiveCharacteristics,
   resolveEffectiveEditionInfo,
   resolveEffectiveTagline,
+  resolveModuleFontPreset,
   resolveModuleTextAlign,
+  resolveModuleTextStyle,
   resolveMoreAlbumsRadiusPct,
   resolveShowSpineText,
   resolveSpineDisplayMode,
   resolveSpineTextColor,
+  sanitizeCustomTextModules,
   stripCardForCommunity,
   supportsModuleTextAlign,
+  supportsModuleTextStyle,
   type CardFontPresetId,
   type CardTextAlign,
   type CardTextModuleId,
@@ -61,6 +70,7 @@ import { AppleGlassSelect } from "./components/AppleGlassSelect";
 import { FluidSegmentedControl } from "./components/FluidSegmentedControl";
 import {
   getCachedCoverColor,
+  getDefaultBarColor,
   resolveCoverDominantColor,
 } from "./utils/coverColor";
 import { VinylCard3DViewer } from "./components/VinylCard3DViewer";
@@ -75,6 +85,7 @@ import {
   triggerBlobDownload,
 } from "./utils/cardExporter";
 import { exportCardToEditablePdf } from "./utils/pdfExporter";
+import { prepareExportFolder } from "./utils/exportFolderSaver";
 import {
   loadLocalStudioCache,
   readSyncLocalStorageCache,
@@ -92,8 +103,11 @@ import {
   parseImportedArchiveJson,
 } from "./utils/cardArchiveFile";
 import { CustomCursor } from "./components/CustomCursor";
+import { PWAInstallButton } from "./components/PWAInstallButton";
+import { OfflineIndicator } from "./components/OfflineIndicator";
 import { ZoomControlDock, type ZoomCameraPreset } from "./components/ZoomControlDock";
 import { TutorialModal } from "./components/TutorialModal";
+import { ReleaseUpdateModal } from "./components/ReleaseUpdateModal";
 import { OnboardingTourOverlay } from "./components/OnboardingTourOverlay";
 import { UserAvatarSquare } from "./components/UserAvatarSquare";
 import { UserTitleBadge } from "./components/UserTitleBadge";
@@ -141,8 +155,10 @@ import {
   logoutCurrentUser,
   setPublicAuthorsCache,
 } from "./utils/userSession";
+import { resolveStreamingUrlWithFallback } from "./utils/streamingClientFallback";
 
 const TUTORIAL_SEEN_KEY = "vinylcard_tutorial_seen_v1";
+const LAST_SEEN_RELEASE_KEY = "vinylcard_last_seen_release_v1";
 
 type StudioTab = "edit" | "archive" | "community" | "feedback" | "account";
 
@@ -186,6 +202,9 @@ function normalizeCard(c: VinylCardData): VinylCardData {
     spineTextColor: resolveSpineTextColor(c),
     customBarColor: c.customBarColor ?? "",
     originalRegion: c.originalRegion ?? "JP",
+    promoLabel: c.promoLabel ?? "",
+    promoYear: c.promoYear ?? "",
+    promoRegion: c.promoRegion ?? "",
     purchaseChannel: c.purchaseChannel ?? "",
     purchaseDate: c.purchaseDate ?? "",
     purchasePrice: c.purchasePrice ?? "",
@@ -224,24 +243,36 @@ function normalizeCard(c: VinylCardData): VinylCardData {
         ? parsedCredit.design
         : (c.coverArtCredit ?? "").replace(/^\*/, "").trim(),
     tracklist: Array.isArray(c.tracklist) ? c.tracklist : [],
-    lpTrackDisplayMode: c.lpTrackDisplayMode === "by-side" ? "by-side" : "sequential",
+    lpTrackDisplayMode: c.lpTrackDisplayMode === "sequential" ? "sequential" : "by-side",
     lpTrackColumns:
       c.lpTrackColumns === 1 || c.lpTrackColumns === 2
         ? c.lpTrackColumns
         : undefined,
+    cdTrackDisplayMode: c.cdTrackDisplayMode === "by-disc" ? "by-disc" : "sequential",
+    cdTrackColumns:
+      c.cdTrackColumns === 1 || c.cdTrackColumns === 2
+        ? c.cdTrackColumns
+        : undefined,
     showCdCover: c.showCdCover ?? true,
     showLpCover: c.showLpCover ?? true,
     coverRadius: resolveCoverRadiusPct(c),
-    cdModuleOrder: normalizeCdModuleOrder(c.cdModuleOrder),
-    cdHiddenModules: Array.isArray(c.cdHiddenModules) ? c.cdHiddenModules : [],
-    cdMoreAlbums: Array.isArray(c.cdMoreAlbums) ? c.cdMoreAlbums : [],
-    lpModuleOrder: normalizeLpModuleOrder(c.lpModuleOrder),
-    lpHiddenModules: Array.isArray(c.lpHiddenModules) ? c.lpHiddenModules : [],
-    lpMoreAlbums: Array.isArray(c.lpMoreAlbums) ? c.lpMoreAlbums : [],
+    ...((): Partial<VinylCardData> => {
+      const customTextModules = sanitizeCustomTextModules(c.customTextModules);
+      return {
+        customTextModules,
+        cdModuleOrder: normalizeCdModuleOrder(c.cdModuleOrder, customTextModules),
+        cdHiddenModules: Array.isArray(c.cdHiddenModules) ? c.cdHiddenModules : [],
+        cdMoreAlbums: Array.isArray(c.cdMoreAlbums) ? c.cdMoreAlbums : [],
+        lpModuleOrder: normalizeLpModuleOrder(c.lpModuleOrder, customTextModules),
+        lpHiddenModules: Array.isArray(c.lpHiddenModules) ? c.lpHiddenModules : [],
+        lpMoreAlbums: Array.isArray(c.lpMoreAlbums) ? c.lpMoreAlbums : [],
+      };
+    })(),
     moreAlbumsRadius: resolveMoreAlbumsRadiusPct(c),
     moduleFonts: c.moduleFonts ?? {},
     moduleFontSizes: c.moduleFontSizes ?? {},
     moduleTextAligns: c.moduleTextAligns ?? {},
+    moduleTextStyles: c.moduleTextStyles ?? {},
     communityFieldSelections: undefined,
   };
 }
@@ -326,6 +357,8 @@ export default function App() {
   const [isDarkMode, setIsDarkMode] = useState<boolean>(() => computeSystemDarkMode());
 
   const [releases, setReleases] = useState<ReleaseUpdateEntry[]>([]);
+  const [releasePopupOpen, setReleasePopupOpen] = useState(false);
+  const checkedInitialReleaseRef = useRef(false);
   const refreshReleases = useCallback(async () => {
     try {
       const res = await fetchReleases();
@@ -410,6 +443,16 @@ export default function App() {
       const dark = mq ? mq.matches : false;
       setIsDarkMode(dark);
       document.documentElement.classList.toggle("dark", dark);
+      const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+      if (themeColorMeta) {
+        themeColorMeta.setAttribute("content", dark ? "#1c1c1e" : "#f5f5f7");
+      }
+      const statusBarMeta = document.querySelector(
+        'meta[name="apple-mobile-web-app-status-bar-style"]'
+      );
+      if (statusBarMeta) {
+        statusBarMeta.setAttribute("content", "black-translucent");
+      }
     };
     syncTheme();
     mq?.addEventListener?.("change", syncTheme);
@@ -557,6 +600,25 @@ export default function App() {
   };
   const [tourOpen, setTourOpen] = useState(false);
   const [tourStep, setTourStep] = useState(0);
+
+  // Auto-open release update modal ONCE per newly published version when opening the site
+  useEffect(() => {
+    if (checkedInitialReleaseRef.current) return;
+    if (releases.length === 0) return;
+    if (tutorialOpen || tourOpen) return;
+    const latest = releases[0];
+    if (!latest || !latest.id || latest.id === "rel-default") return;
+    checkedInitialReleaseRef.current = true;
+    try {
+      const lastSeenId = window.localStorage.getItem(LAST_SEEN_RELEASE_KEY);
+      if (lastSeenId !== latest.id) {
+        window.localStorage.setItem(LAST_SEEN_RELEASE_KEY, latest.id);
+        setReleasePopupOpen(true);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [releases, tutorialOpen, tourOpen]);
   const [lpSheetItems, setLpSheetItems] = useState<SheetCardSlotConfig[]>(() =>
     migrateLayoutCacheToSheetItems(
       initialSyncCacheRef.current?.layout,
@@ -614,30 +676,40 @@ export default function App() {
     null
   );
 
-  const formatSwitchTimerRef = useRef<number | null>(null);
+  const formatSwitchRafRef = useRef<number | null>(null);
   const setStudioFormat = (nextFmt: "lp" | "cd") => {
     if (!cacheHydratedRef.current) {
       userEditedBeforeHydrateRef.current = true;
     }
-    if (formatSwitchTimerRef.current !== null) {
-      window.clearTimeout(formatSwitchTimerRef.current);
+    if (formatSwitchRafRef.current !== null) {
+      window.cancelAnimationFrame(formatSwitchRafRef.current);
     }
-    formatSwitchTimerRef.current = window.setTimeout(() => {
-      formatSwitchTimerRef.current = null;
+    formatSwitchRafRef.current = window.requestAnimationFrame(() => {
+      formatSwitchRafRef.current = null;
       startTransition(() => {
         setStudioFormatState(nextFmt);
         setSelectedModule(null);
       });
-    }, 260);
+    });
   };
 
   useEffect(() => {
     return () => {
-      if (formatSwitchTimerRef.current !== null) {
-        window.clearTimeout(formatSwitchTimerRef.current);
+      if (formatSwitchRafRef.current !== null) {
+        window.cancelAnimationFrame(formatSwitchRafRef.current);
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (
+      selectedModule &&
+      isCustomTextModuleId(selectedModule) &&
+      !resolveCustomTextModule(card, selectedModule)
+    ) {
+      setSelectedModule(null);
+    }
+  }, [card, selectedModule]);
 
   const handleModuleFontChange = (
     moduleId: CardTextModuleId,
@@ -679,6 +751,27 @@ export default function App() {
       },
       updatedAt: Date.now(),
     }));
+  };
+
+  const handleModuleTextStyleToggle = (
+    moduleId: CardTextModuleId,
+    key: "bold" | "italic" | "underline"
+  ) => {
+    setCard((prev) => {
+      const current = resolveModuleTextStyle(prev, moduleId);
+      const prevRaw = prev.moduleTextStyles?.[moduleId] ?? {};
+      return {
+        ...prev,
+        moduleTextStyles: {
+          ...(prev.moduleTextStyles ?? {}),
+          [moduleId]: {
+            ...prevRaw,
+            [key]: !current[key],
+          },
+        },
+        updatedAt: Date.now(),
+      };
+    });
   };
 
   const setCard: typeof setLpCardState = (updater) => {
@@ -723,8 +816,16 @@ export default function App() {
   const [zoomScale, setZoomScale] = useState<number>(0.9);
   const [panOffset, setPanOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [isDraggingZoom, setIsDraggingZoom] = useState(false);
+  const [zoom2DSettled, setZoom2DSettled] = useState(false);
+  const zoomStageRef = useRef<HTMLDivElement | null>(null);
+  const zoomCardRef = useRef<HTMLDivElement | null>(null);
   const zoomScaleRef = useRef<number>(0.9);
   const panOffsetRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const zoomRafRef = useRef<number | null>(null);
+  const zoomSettledTimerRef = useRef<number | null>(null);
+  const zoomWheelTimerRef = useRef<number | null>(null);
+  const zoomIsSettledRef = useRef<boolean>(false);
+  const isDraggingZoomRef = useRef<boolean>(false);
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchRef = useRef<{
     startMidX: number;
@@ -754,29 +855,132 @@ export default function App() {
     panOffsetRef.current = panOffset;
   }, [panOffset]);
 
+  // Option 1 clarity optimization (kept intact): release permanent GPU compositor layer once 2D zoom settles.
+  // To revert to previous behavior, keep willChange: "opacity, transform" and always use translate3d(...).
+  const applyZoomTransformDOM = useCallback((settled: boolean) => {
+    const stageEl = zoomStageRef.current;
+    const cardEl = zoomCardRef.current;
+    const { x, y } = panOffsetRef.current;
+    const s = zoomScaleRef.current;
+    if (stageEl) {
+      stageEl.style.willChange = settled ? "auto" : "opacity, transform";
+    }
+    if (cardEl) {
+      cardEl.style.willChange = settled ? "auto" : "transform";
+      cardEl.style.transition = "none";
+      cardEl.style.transform = settled
+        ? `translate(${x}px, ${y}px) scale(${s})`
+        : `translate3d(${x}px, ${y}px, 0) scale(${s})`;
+    }
+  }, []);
+
+  const scheduleZoomCardFrame = useCallback(() => {
+    if (zoomRafRef.current !== null) return;
+    zoomRafRef.current = window.requestAnimationFrame(() => {
+      zoomRafRef.current = null;
+      applyZoomTransformDOM(false);
+    });
+  }, [applyZoomTransformDOM]);
+
+  const markZoomInteracting = useCallback(() => {
+    if (zoomSettledTimerRef.current !== null) {
+      window.clearTimeout(zoomSettledTimerRef.current);
+      zoomSettledTimerRef.current = null;
+    }
+    if (zoomIsSettledRef.current) {
+      zoomIsSettledRef.current = false;
+      applyZoomTransformDOM(false);
+      setZoom2DSettled(false);
+    } else {
+      const stageEl = zoomStageRef.current;
+      const cardEl = zoomCardRef.current;
+      if (stageEl) stageEl.style.willChange = "opacity, transform";
+      if (cardEl) cardEl.style.willChange = "transform";
+    }
+  }, [applyZoomTransformDOM]);
+
+  const scheduleZoomSettle = useCallback(
+    (delayMs = 220) => {
+      if (zoomSettledTimerRef.current !== null) {
+        window.clearTimeout(zoomSettledTimerRef.current);
+      }
+      zoomSettledTimerRef.current = window.setTimeout(() => {
+        zoomSettledTimerRef.current = null;
+        if (isDraggingZoomRef.current) return;
+        zoomIsSettledRef.current = true;
+        applyZoomTransformDOM(true);
+        setZoomScale(zoomScaleRef.current);
+        setPanOffset({ ...panOffsetRef.current });
+        setZoom2DSettled(true);
+      }, delayMs);
+    },
+    [applyZoomTransformDOM]
+  );
+
+  useEffect(() => {
+    if (!zoomOpen || zoomMode !== "2d") {
+      if (zoomSettledTimerRef.current !== null) {
+        window.clearTimeout(zoomSettledTimerRef.current);
+        zoomSettledTimerRef.current = null;
+      }
+      if (zoomWheelTimerRef.current !== null) {
+        window.clearTimeout(zoomWheelTimerRef.current);
+        zoomWheelTimerRef.current = null;
+      }
+      if (zoomRafRef.current !== null) {
+        window.cancelAnimationFrame(zoomRafRef.current);
+        zoomRafRef.current = null;
+      }
+      zoomIsSettledRef.current = false;
+      setZoom2DSettled(false);
+      return;
+    }
+    zoomIsSettledRef.current = false;
+    setZoom2DSettled(false);
+    applyZoomTransformDOM(false);
+    scheduleZoomSettle(280);
+    return () => {
+      if (zoomSettledTimerRef.current !== null) {
+        window.clearTimeout(zoomSettledTimerRef.current);
+        zoomSettledTimerRef.current = null;
+      }
+      if (zoomWheelTimerRef.current !== null) {
+        window.clearTimeout(zoomWheelTimerRef.current);
+        zoomWheelTimerRef.current = null;
+      }
+      if (zoomRafRef.current !== null) {
+        window.cancelAnimationFrame(zoomRafRef.current);
+        zoomRafRef.current = null;
+      }
+    };
+  }, [zoomOpen, zoomMode, applyZoomTransformDOM, scheduleZoomSettle]);
+
   const dims = getEffectiveCardDimensions(card);
+  const defaultBarColor = getDefaultBarColor(card.cardFormat);
   const displayCoverUrl = resolveDisplayCoverUrl(card.coverUrl);
   const [coverDomColor, setCoverDomColor] = useState<string>(() =>
-    displayCoverUrl ? getCachedCoverColor(displayCoverUrl) ?? "#C8C1B4" : "#C8C1B4"
+    displayCoverUrl
+      ? getCachedCoverColor(displayCoverUrl) ?? defaultBarColor
+      : defaultBarColor
   );
 
   useEffect(() => {
     let active = true;
     if (!displayCoverUrl) {
-      setCoverDomColor("#C8C1B4");
+      setCoverDomColor(defaultBarColor);
       return;
     }
     const cached = getCachedCoverColor(displayCoverUrl);
     if (cached) {
       setCoverDomColor(cached);
     }
-    resolveCoverDominantColor(displayCoverUrl).then((hex) => {
+    resolveCoverDominantColor(displayCoverUrl, defaultBarColor).then((hex) => {
       if (active) setCoverDomColor(hex);
     });
     return () => {
       active = false;
     };
-  }, [displayCoverUrl]);
+  }, [displayCoverUrl, defaultBarColor]);
 
   const ambientColor = (card.customBarColor ?? "").trim() || coverDomColor;
   const previewGapPx = 28;
@@ -887,8 +1091,8 @@ export default function App() {
         };
         zoomScaleRef.current = nextScale;
         panOffsetRef.current = nextPan;
-        setZoomScale(nextScale);
-        setPanOffset(nextPan);
+        markZoomInteracting();
+        scheduleZoomCardFrame();
         return;
       }
 
@@ -900,9 +1104,9 @@ export default function App() {
         st.moved = true;
       }
       if (st.moved) {
-        const nextPan = { x: st.originX + dx, y: st.originY + dy };
-        panOffsetRef.current = nextPan;
-        setPanOffset(nextPan);
+        panOffsetRef.current = { x: st.originX + dx, y: st.originY + dy };
+        markZoomInteracting();
+        scheduleZoomCardFrame();
       }
     };
     const onPointerUp = (e: PointerEvent) => {
@@ -931,14 +1135,23 @@ export default function App() {
         const st = zoomDragRef.current;
         pinchRef.current = null;
         zoomDragRef.current = null;
+        isDraggingZoomRef.current = false;
         setIsDraggingZoom(false);
         if (st && !st.moved && !st.hadPinch && !st.startedOnCard) {
           setZoomOpen(false);
+          return;
         }
+        // Flush final transform position on pointer up, then settle to crisp 2D after 220ms.
+        if (zoomRafRef.current !== null) {
+          window.cancelAnimationFrame(zoomRafRef.current);
+          zoomRafRef.current = null;
+        }
+        applyZoomTransformDOM(false);
+        scheduleZoomSettle(220);
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
     window.addEventListener("pointerup", onPointerUp);
     window.addEventListener("pointercancel", onPointerUp);
 
@@ -947,11 +1160,16 @@ export default function App() {
       if (zoomMode !== "2d") return;
       e.preventDefault();
       const factor = Math.exp(-e.deltaY * 0.0014);
-      setZoomScale((prev) => {
-        const next = clampZoomScale(prev * factor);
-        zoomScaleRef.current = next;
-        return next;
-      });
+      zoomScaleRef.current = clampZoomScale(zoomScaleRef.current * factor);
+      markZoomInteracting();
+      scheduleZoomCardFrame();
+      if (zoomWheelTimerRef.current !== null) {
+        window.clearTimeout(zoomWheelTimerRef.current);
+      }
+      zoomWheelTimerRef.current = window.setTimeout(() => {
+        zoomWheelTimerRef.current = null;
+        scheduleZoomSettle(220);
+      }, 60);
     };
     overlayEl?.addEventListener("wheel", onWheelNative, { passive: false });
 
@@ -964,8 +1182,9 @@ export default function App() {
       activePointersRef.current.clear();
       pinchRef.current = null;
       zoomDragRef.current = null;
+      isDraggingZoomRef.current = false;
     };
-  }, [zoomOpen, zoomMode]);
+  }, [zoomOpen, zoomMode, applyZoomTransformDOM, markZoomInteracting, scheduleZoomCardFrame, scheduleZoomSettle]);
 
   const openZoomModal = () => {
     const vw = window.innerWidth;
@@ -985,7 +1204,10 @@ export default function App() {
     activePointersRef.current.clear();
     pinchRef.current = null;
     zoomDragRef.current = null;
+    isDraggingZoomRef.current = false;
+    zoomIsSettledRef.current = false;
     setIsDraggingZoom(false);
+    setZoom2DSettled(false);
     setZoomScale(initialScale);
     setPanOffset({ x: 0, y: 0 });
     setZoomFoldDegrees(178);
@@ -1284,15 +1506,11 @@ export default function App() {
 
   const handleResolveUrl = async (url: string) => {
     clearNotice();
-    const resp = await fetch("/api/resolve-url", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url }),
-    });
-    const data = (await resp.json()) as ResolvedLinkPayload & { error?: string };
-    if (!resp.ok) {
-      throw new Error(data.error || "链接解析失败");
+    const resolved = await resolveStreamingUrlWithFallback(url);
+    if (!resolved.ok) {
+      throw new Error(resolved.error || "链接解析失败");
     }
+    const data = resolved.data as ResolvedLinkPayload;
 
     setCard((prev) => ({
       ...prev,
@@ -1341,15 +1559,11 @@ export default function App() {
 
   const handleResolveTracksOnly = async (url: string): Promise<number> => {
     clearNotice();
-    const resp = await fetch("/api/resolve-url", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ url }),
-    });
-    const data = (await resp.json()) as ResolvedLinkPayload & { error?: string };
-    if (!resp.ok) {
-      throw new Error(data.error || "链接解析失败");
+    const resolved = await resolveStreamingUrlWithFallback(url);
+    if (!resolved.ok) {
+      throw new Error(resolved.error || "链接解析失败");
     }
+    const data = resolved.data as ResolvedLinkPayload;
     const tracks = Array.isArray(data.tracklist)
       ? data.tracklist.filter((t) => t.trim().length > 0)
       : [];
@@ -1370,13 +1584,30 @@ export default function App() {
 
   const handleExportSingleCardArchive = async (target: VinylCardData) => {
     try {
+      const exportTarget = await prepareExportFolder("JSON");
+      if (exportTarget.mode === "cancelled") {
+        showNotice("info", "已取消选择导出目录");
+        return;
+      }
       const blob = await buildSingleCardArchiveBlob(target);
       const fileName = formatCardArchiveFileName(target);
-      triggerBlobDownload(blob, fileName);
-      showNotice(
-        "success",
-        `已导出《${target.title || "未命名卡片"}》档案文件（含完整文字与封面），可随时重新导入编辑`
-      );
+      if (exportTarget.mode === "folder") {
+        await exportTarget.writeFile(blob, fileName);
+        showNotice(
+          "success",
+          `已导出《${target.title || "未命名卡片"}》档案至 ${exportTarget.pathLabel}/${fileName}`
+        );
+      } else {
+        triggerBlobDownload(blob, fileName);
+        const envHint =
+          exportTarget.reason === "iframe"
+            ? "（当前为嵌套预览窗口，浏览器禁止直接建文件夹，请在独立窗口或部署站点打开）"
+            : "";
+        showNotice(
+          "success",
+          `已导出《${target.title || "未命名卡片"}》档案文件（含完整文字与封面）${envHint}`
+        );
+      }
     } catch (err) {
       showNotice(
         "error",
@@ -1387,13 +1618,31 @@ export default function App() {
 
   const handleExportAllCardsArchive = async () => {
     try {
+      const exportTarget = await prepareExportFolder("JSON");
+      if (exportTarget.mode === "cancelled") {
+        showNotice("info", "已取消选择导出目录");
+        return;
+      }
       const blob = await buildLibraryArchiveBlob(savedCards);
       const dateStr = new Date().toISOString().slice(0, 10);
-      triggerBlobDownload(blob, `VinylCard-档案库-${dateStr}.vinylcard.json`);
-      showNotice(
-        "success",
-        `已导出本机档案库全部 ${savedCards.length} 张卡片（含完整文字与封面）`
-      );
+      const fileName = `VinylCard-档案库-${dateStr}.vinylcard.json`;
+      if (exportTarget.mode === "folder") {
+        await exportTarget.writeFile(blob, fileName);
+        showNotice(
+          "success",
+          `已导出本机档案库全部 ${savedCards.length} 张卡片至 ${exportTarget.pathLabel}/${fileName}`
+        );
+      } else {
+        triggerBlobDownload(blob, fileName);
+        const envHint =
+          exportTarget.reason === "iframe"
+            ? "（当前为嵌套预览窗口，浏览器禁止直接建文件夹，请在独立窗口或部署站点打开）"
+            : "";
+        showNotice(
+          "success",
+          `已导出本机档案库全部 ${savedCards.length} 张卡片（含完整文字与封面）${envHint}`
+        );
+      }
     } catch (err) {
       showNotice(
         "error",
@@ -1496,17 +1745,35 @@ export default function App() {
     if (activeSheetCards.length === 0) return;
     clearNotice();
     try {
+      const exportTarget = await prepareExportFolder("PNG");
+      if (exportTarget.mode === "cancelled") {
+        showNotice("info", "已取消选择导出目录");
+        return;
+      }
+
       if (pngWithA4Border) {
         const blob = await exportA4SheetToLosslessPng(activeSheetCards, {
           targetWidthPx: exportWidth,
           orientation: sheetOrientation,
         });
-        const exportName = formatSheetExportBaseName(activeSheetCards);
-        triggerBlobDownload(blob, `${exportName}.png`);
-        showNotice(
-          "success",
-          `已导出 A4 无损高清 PNG（与预览完全一致，短边 ${exportWidth}px）`
-        );
+        const fileName = `${formatSheetExportBaseName(activeSheetCards)}.png`;
+        if (exportTarget.mode === "folder") {
+          await exportTarget.writeFile(blob, fileName);
+          showNotice(
+            "success",
+            `已导出 A4 无损高清 PNG 至 ${exportTarget.pathLabel}/${fileName}`
+          );
+        } else {
+          triggerBlobDownload(blob, fileName);
+          const envHint =
+            exportTarget.reason === "iframe"
+              ? " · 当前嵌套预览窗口禁止建文件夹，请在独立窗口或部署站点打开"
+              : "";
+          showNotice(
+            "success",
+            `已导出 A4 无损高清 PNG（与预览完全一致，短边 ${exportWidth}px${envHint}）`
+          );
+        }
         return;
       }
 
@@ -1528,18 +1795,36 @@ export default function App() {
           activeSheetCards.length > 1
             ? `${String(i + 1).padStart(2, "0")}-`
             : "";
-        triggerBlobDownload(blobs[i], `${prefix}${baseName}-${mediaTag}.png`);
-        if (i < activeSheetCards.length - 1) {
-          await new Promise((r) => setTimeout(r, 180));
+        const fileName = `${prefix}${baseName}-${mediaTag}.png`;
+        if (exportTarget.mode === "folder") {
+          await exportTarget.writeFile(blobs[i], fileName);
+        } else {
+          triggerBlobDownload(blobs[i], fileName);
+          if (i < activeSheetCards.length - 1) {
+            await new Promise((r) => setTimeout(r, 180));
+          }
         }
       }
 
-      showNotice(
-        "success",
-        activeSheetCards.length > 1
-          ? `已按卡片实际尺寸独立导出 ${activeSheetCards.length} 张无白边 PNG`
-          : "已按卡片实际尺寸导出无白边高清 PNG"
-      );
+      if (exportTarget.mode === "folder") {
+        showNotice(
+          "success",
+          activeSheetCards.length > 1
+            ? `已将 ${activeSheetCards.length} 张无白边 PNG 导出至 ${exportTarget.pathLabel}`
+            : `已导出无白边高清 PNG 至 ${exportTarget.pathLabel}`
+        );
+      } else {
+        const envHint =
+          exportTarget.reason === "iframe"
+            ? "（当前嵌套预览窗口禁止建文件夹，请在独立窗口或部署站点打开）"
+            : "";
+        showNotice(
+          "success",
+          activeSheetCards.length > 1
+            ? `已按卡片实际尺寸独立导出 ${activeSheetCards.length} 张无白边 PNG${envHint}`
+            : `已按卡片实际尺寸导出无白边高清 PNG${envHint}`
+        );
+      }
     } catch (err) {
       showNotice(
         "error",
@@ -1552,15 +1837,32 @@ export default function App() {
     if (activeSheetCards.length === 0) return;
     clearNotice();
     try {
+      const exportTarget = await prepareExportFolder("PDF");
+      if (exportTarget.mode === "cancelled") {
+        showNotice("info", "已取消选择导出目录");
+        return;
+      }
       const blob = await exportCardToEditablePdf(activeSheetCards, {
         orientation: sheetOrientation,
       });
-      const exportName = formatSheetExportBaseName(activeSheetCards);
-      triggerBlobDownload(blob, `${exportName}.pdf`);
-      showNotice(
-        "success",
-        "已生成 A4 无损超清 PDF（与预览完全一致）"
-      );
+      const fileName = `${formatSheetExportBaseName(activeSheetCards)}.pdf`;
+      if (exportTarget.mode === "folder") {
+        await exportTarget.writeFile(blob, fileName);
+        showNotice(
+          "success",
+          `已导出 A4 无损超清 PDF 至 ${exportTarget.pathLabel}/${fileName}`
+        );
+      } else {
+        triggerBlobDownload(blob, fileName);
+        const envHint =
+          exportTarget.reason === "iframe"
+            ? "（当前嵌套预览窗口禁止建文件夹，请在独立窗口或部署站点打开）"
+            : "";
+        showNotice(
+          "success",
+          `已生成 A4 无损超清 PDF（与预览完全一致）${envHint}`
+        );
+      }
     } catch (err) {
       showNotice(
         "error",
@@ -1716,6 +2018,47 @@ export default function App() {
           err instanceof Error ? `同步失败：${err.message}` : "同步失败"
         );
       });
+  };
+
+  const handleSaveCardToLocal = (
+    targetCard: VinylCardData,
+    options?: { overwriteId?: string }
+  ) => {
+    const title = targetCard.title?.trim() || "未命名专辑";
+    if (options?.overwriteId) {
+      const overwritten = normalizeCard({
+        ...targetCard,
+        id: options.overwriteId,
+        updatedAt: Date.now(),
+      });
+      setSavedCards((prev) =>
+        prev.map((c) => (c.id === options.overwriteId ? overwritten : c))
+      );
+      showNotice("success", `已覆盖更新本地档案《${title}》`);
+      return;
+    }
+
+    const baseId =
+      targetCard.id &&
+      !targetCard.id.startsWith("preset-") &&
+      targetCard.id !== "custom-blank" &&
+      targetCard.id !== "custom-cd-blank"
+        ? targetCard.id
+        : "";
+    setSavedCards((prev) => {
+      const idTaken = baseId ? prev.some((c) => c.id === baseId) : true;
+      const nextId =
+        baseId && !idTaken
+          ? baseId
+          : `card-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const cleanCard = normalizeCard({
+        ...targetCard,
+        id: nextId,
+        updatedAt: Date.now(),
+      });
+      return [cleanCard, ...prev];
+    });
+    showNotice("success", `已下载《${title}》至本地档案`);
   };
 
   const handleSaveLocalCardToCreations = (targetCard: VinylCardData) => {
@@ -2095,6 +2438,10 @@ export default function App() {
 
   return (
     <div className="am-canvas-bg relative min-h-screen text-[#1D1D1F] dark:text-[#F5F5F7] lg:h-screen lg:overflow-hidden">
+      <div
+        aria-hidden="true"
+        className="am-ios-statusbar-scrim no-print pointer-events-none fixed inset-x-0 top-0 z-[135]"
+      />
       <CustomCursor />
       <svg
         aria-hidden="true"
@@ -2128,7 +2475,7 @@ export default function App() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -10, scale: 0.96 }}
             transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className="no-print pointer-events-none fixed top-[calc(1rem+env(safe-area-inset-top))] left-1/2 z-[120] w-max max-w-[min(92vw,480px)] -translate-x-1/2"
+            className="no-print pointer-events-none fixed top-[calc(4rem+env(safe-area-inset-top))] left-1/2 z-[120] w-max max-w-[min(92vw,480px)] -translate-x-1/2 lg:top-4"
           >
             <div className="am-glass-dropdown pointer-events-auto flex items-center gap-2.5 rounded-full px-3.5 py-1.5 text-xs font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
               {notice.coverUrl ? (
@@ -2150,21 +2497,31 @@ export default function App() {
       </AnimatePresence>
 
       <div className="no-print pointer-events-none fixed inset-0 z-0 overflow-hidden">
-        {displayCoverUrl && (
-          <img
-            src={displayCoverUrl}
-            alt=""
-            aria-hidden="true"
-            referrerPolicy="no-referrer"
-            className="h-full w-full scale-125 object-cover opacity-30 blur-[80px] saturate-150 transition-opacity duration-500 dark:opacity-25"
-          />
-        )}
+        <div className="absolute inset-0 opacity-30 dark:opacity-25">
+          <AnimatePresence initial={false}>
+            {displayCoverUrl && (
+              <motion.img
+                key={displayCoverUrl}
+                src={displayCoverUrl}
+                alt=""
+                aria-hidden="true"
+                referrerPolicy="no-referrer"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+                className="absolute inset-0 h-full w-full object-cover blur-[80px] saturate-150 will-change-[opacity]"
+                style={{
+                  transform: "translate3d(0, 0, 0) scale(1.25)",
+                  backfaceVisibility: "hidden",
+                }}
+              />
+            )}
+          </AnimatePresence>
+        </div>
         <div
-          className="absolute inset-0 transition-all duration-500"
-          style={{
-            background: `radial-gradient(64rem 48rem at 16% 18%, ${ambientColor}4A, transparent 66%), radial-gradient(58rem 44rem at 80% 68%, ${ambientColor}58, transparent 68%), radial-gradient(46rem 36rem at 52% 40%, ${ambientColor}32, transparent 72%)`,
-            filter: "blur(56px)",
-          }}
+          className="am-ambient-glow absolute inset-0"
+          style={{ "--ambient-color": ambientColor } as React.CSSProperties}
         />
       </div>
 
@@ -2364,6 +2721,7 @@ export default function App() {
                 <FilePlus2 className="h-3.5 w-3.5 shrink-0 text-[#6E6E73] dark:text-[#98989D]" />
                 <span>新建空白卡片</span>
               </button>
+              <PWAInstallButton variant="sidebar" />
               <button
                 type="button"
                 onClick={handleSaveToArchive}
@@ -2641,6 +2999,7 @@ export default function App() {
                 onGoCommunity={() => setActiveTab("community")}
                 onLoadPreset={handleLoadPreset}
                 onExportSingleCard={(target) => void handleExportSingleCardArchive(target)}
+                onSaveCardToLocal={handleSaveCardToLocal}
                 onExportLibrary={() => void handleExportAllCardsArchive()}
                 onImportArchiveFile={(file, target) =>
                   void handleImportArchiveFile(file, target)
@@ -2659,6 +3018,7 @@ export default function App() {
               <UserCenterPanel
                 user={currentUser}
                 savedCards={savedCards}
+                userCreations={currentCreations}
                 reviewEntries={userLibrary.communityUploads}
                 communityLibrary={mergedCommunityEntries}
                 notifications={currentUserNotifications}
@@ -2769,10 +3129,8 @@ export default function App() {
             className="relative flex flex-1 flex-col lg:h-full lg:overflow-hidden"
           >
             <div
-              className="pointer-events-none absolute inset-0 opacity-45 transition-all duration-500"
-              style={{
-                background: `radial-gradient(42rem 36rem at 50% 48%, ${ambientColor}38, transparent 70%)`,
-              }}
+              className="am-stage-glow pointer-events-none absolute inset-0 opacity-45"
+              style={{ "--ambient-color": ambientColor } as React.CSSProperties}
             />
 
             <div className="relative z-10 shrink-0 px-4 pt-4 sm:px-6">
@@ -2793,103 +3151,166 @@ export default function App() {
                       >
                         <div className="flex w-full min-w-0 flex-col items-start gap-1.5 pb-0.5 sm:pb-0">
                           <span className="h-5 text-xs leading-5 font-medium text-[#3A3A3C] whitespace-nowrap dark:text-[#D1D1D6]">
-                            已选「{CARD_TEXT_MODULE_LABELS[selectedModule]}」
+                            已选「{getCardTextModuleLabel(card, selectedModule)}」
                           </span>
-                          <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
-                            <AppleGlassSelect<CardFontPresetId>
-                              ariaLabel="修改选中模块字体"
-                              size="sm"
-                              value={card.moduleFonts?.[selectedModule] ?? "default"}
-                              options={CARD_FONT_OPTIONS.map((f) => ({
-                                value: f.value,
-                                label: f.label,
-                                description: f.description,
-                                fontFamily: f.fontFamily,
-                              }))}
-                              onChange={(val) =>
-                                handleModuleFontChange(selectedModule, val)
-                              }
-                              className="min-w-0 flex-1 sm:w-[204px] sm:flex-none"
-                            />
-                            <AppleGlassSelect<string>
-                              ariaLabel="修改选中模块字号"
-                              size="sm"
-                              value={String(
-                                MODULE_FONT_SIZE_OPTIONS.reduce((best, opt) => {
-                                  const target = Math.max(
-                                    100,
-                                    card.moduleFontSizes?.[selectedModule] ?? 100
+                          <div className="flex w-full min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+                            <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
+                              <AppleGlassSelect<CardFontPresetId>
+                                ariaLabel="修改选中模块字体"
+                                size="sm"
+                                value={resolveModuleFontPreset(card, selectedModule)}
+                                options={CARD_FONT_OPTIONS.map((f) => ({
+                                  value: f.value,
+                                  label: f.label,
+                                  group: f.group,
+                                  fontFamily: f.fontFamily,
+                                }))}
+                                onChange={(val) =>
+                                  handleModuleFontChange(selectedModule, val)
+                                }
+                                className="min-w-0 flex-1 sm:w-[204px] sm:flex-none"
+                              />
+                              <AppleGlassSelect<string>
+                                ariaLabel="修改选中模块字号"
+                                size="sm"
+                                value={String(
+                                  MODULE_FONT_SIZE_OPTIONS.reduce((best, opt) => {
+                                    const target = Math.max(
+                                      100,
+                                      card.moduleFontSizes?.[selectedModule] ?? 100
+                                    );
+                                    return Math.abs(opt.value - target) <
+                                      Math.abs(best.value - target)
+                                      ? opt
+                                      : best;
+                                  }).value
+                                )}
+                                options={MODULE_FONT_SIZE_OPTIONS.map((opt) => ({
+                                  value: String(opt.value),
+                                  label: opt.label,
+                                }))}
+                                onChange={(val) =>
+                                  handleModuleFontSizeChange(selectedModule, Number(val))
+                                }
+                                className="w-[112px] shrink-0 sm:w-[116px]"
+                              />
+                            </div>
+                            {(supportsModuleTextStyle(selectedModule) ||
+                              supportsModuleTextAlign(selectedModule)) && (
+                              <div className="flex w-full min-w-0 flex-nowrap items-center gap-2 sm:w-auto">
+                                {supportsModuleTextStyle(selectedModule) && (() => {
+                                  const currentStyle = resolveModuleTextStyle(
+                                    card,
+                                    selectedModule
                                   );
-                                  return Math.abs(opt.value - target) <
-                                    Math.abs(best.value - target)
-                                    ? opt
-                                    : best;
-                                }).value
-                              )}
-                              options={MODULE_FONT_SIZE_OPTIONS.map((opt) => ({
-                                value: String(opt.value),
-                                label: opt.label,
-                              }))}
-                              onChange={(val) =>
-                                handleModuleFontSizeChange(selectedModule, Number(val))
-                              }
-                              className="w-[112px] shrink-0 sm:w-[116px]"
-                            />
-                            {supportsModuleTextAlign(selectedModule) && (() => {
-                              const currentAlign = resolveModuleTextAlign(
-                                card,
-                                selectedModule
-                              );
-                              const alignOptions = (
-                                [
-                                  {
-                                    value: "left" as CardTextAlign,
-                                    label: null,
-                                    icon: <AlignLeft className="h-3.5 w-3.5" />,
-                                    title: "靠左对齐",
-                                    ariaLabel: "靠左对齐",
-                                  },
-                                  {
-                                    value: "center" as CardTextAlign,
-                                    label: null,
-                                    icon: <AlignCenter className="h-3.5 w-3.5" />,
-                                    title: "居中对齐",
-                                    ariaLabel: "居中对齐",
-                                  },
-                                  {
-                                    value: "right" as CardTextAlign,
-                                    label: null,
-                                    icon: <AlignRight className="h-3.5 w-3.5" />,
-                                    title: "靠右对齐",
-                                    ariaLabel: "靠右对齐",
-                                  },
-                                  {
-                                    value: "justify" as CardTextAlign,
-                                    label: null,
-                                    icon: <AlignJustify className="h-3.5 w-3.5" />,
-                                    title: "两端对齐",
-                                    ariaLabel: "两端对齐",
-                                  },
-                                ] as const
-                              ).filter(
-                                (opt) =>
-                                  !(selectedModule === "spine" && opt.value === "justify")
-                              );
-                              return (
-                                <FluidSegmentedControl<CardTextAlign>
-                                  ariaLabel="文字对齐方式"
-                                  shape="rounded"
-                                  layout="auto"
-                                  size="sm"
-                                  value={currentAlign}
-                                  onChange={(val) =>
-                                    handleModuleTextAlignChange(selectedModule, val)
-                                  }
-                                  options={alignOptions}
-                                  className="shrink-0"
-                                />
-                              );
-                            })()}
+                                  const styleButtons: Array<{
+                                    key: "bold" | "italic" | "underline";
+                                    label: string;
+                                    icon: typeof Bold;
+                                  }> = [
+                                    { key: "bold", label: "加粗", icon: Bold },
+                                    { key: "italic", label: "斜体", icon: Italic },
+                                    { key: "underline", label: "下划线", icon: Underline },
+                                  ];
+                                  return (
+                                    <div
+                                      role="group"
+                                      aria-label="文字格式"
+                                      className="grid h-8 min-w-0 flex-[3] grid-cols-3 items-center rounded-xl bg-black/[0.05] p-[3px] sm:inline-flex sm:flex-none sm:shrink-0 dark:bg-white/[0.08]"
+                                    >
+                                      {styleButtons.map(({ key, label, icon: Icon }) => {
+                                        const active = currentStyle[key];
+                                        return (
+                                          <button
+                                            key={key}
+                                            type="button"
+                                            aria-label={label}
+                                            aria-pressed={active}
+                                            title={label}
+                                            onClick={() =>
+                                              handleModuleTextStyleToggle(
+                                                selectedModule,
+                                                key
+                                              )
+                                            }
+                                            className={`inline-flex h-full w-full min-w-0 items-center justify-center rounded-[9px] px-2.5 text-xs transition-colors cursor-pointer sm:w-auto ${
+                                              active
+                                                ? "bg-[#1D1D1F] text-white dark:bg-[#F5F5F7] dark:text-[#1D1D1F]"
+                                                : "text-[#3A3A3C] hover:bg-black/[0.06] dark:text-[#D1D1D6] dark:hover:bg-white/[0.1]"
+                                            }`}
+                                          >
+                                            <Icon className="h-3.5 w-3.5" />
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  );
+                                })()}
+                                {supportsModuleTextAlign(selectedModule) && (() => {
+                                  const currentAlign = resolveModuleTextAlign(
+                                    card,
+                                    selectedModule
+                                  );
+                                  const alignOptions = (
+                                    [
+                                      {
+                                        value: "left" as CardTextAlign,
+                                        label: null,
+                                        icon: <AlignLeft className="h-3.5 w-3.5" />,
+                                        title: "靠左对齐",
+                                        ariaLabel: "靠左对齐",
+                                      },
+                                      {
+                                        value: "center" as CardTextAlign,
+                                        label: null,
+                                        icon: <AlignCenter className="h-3.5 w-3.5" />,
+                                        title: "居中对齐",
+                                        ariaLabel: "居中对齐",
+                                      },
+                                      {
+                                        value: "right" as CardTextAlign,
+                                        label: null,
+                                        icon: <AlignRight className="h-3.5 w-3.5" />,
+                                        title: "靠右对齐",
+                                        ariaLabel: "靠右对齐",
+                                      },
+                                      {
+                                        value: "justify" as CardTextAlign,
+                                        label: null,
+                                        icon: <AlignJustify className="h-3.5 w-3.5" />,
+                                        title: "两端对齐",
+                                        ariaLabel: "两端对齐",
+                                      },
+                                    ] as const
+                                  ).filter(
+                                    (opt) =>
+                                      !(
+                                        selectedModule === "spine" &&
+                                        opt.value === "justify"
+                                      )
+                                  );
+                                  return (
+                                    <FluidSegmentedControl<CardTextAlign>
+                                      ariaLabel="文字对齐方式"
+                                      shape="rounded"
+                                      layout="auto"
+                                      expandOnMobile
+                                      size="sm"
+                                      value={currentAlign}
+                                      onChange={(val) =>
+                                        handleModuleTextAlignChange(selectedModule, val)
+                                      }
+                                      options={alignOptions}
+                                      className={
+                                        alignOptions.length === 3
+                                          ? "min-w-0 flex-[3] sm:w-auto sm:flex-none sm:shrink-0"
+                                          : "min-w-0 flex-[4] sm:w-auto sm:flex-none sm:shrink-0"
+                                      }
+                                    />
+                                  );
+                                })()}
+                              </div>
+                            )}
                           </div>
                         </div>
                       </motion.div>
@@ -2919,8 +3340,12 @@ export default function App() {
               data-tour="preview-stage"
               className="relative z-10 flex min-h-[300px] flex-1 items-center justify-center overflow-hidden px-3 py-5 sm:px-6"
             >
-              <div
-                className="relative shrink-0"
+              <motion.div
+                key={studioFormat}
+                initial={{ opacity: 0, scale: 0.975, y: 8 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                transition={{ duration: 0.34, ease: [0.22, 1, 0.36, 1] }}
+                className="relative shrink-0 will-change-[opacity,transform]"
                 style={{
                   width: `${totalStageWidthPx * previewScale}px`,
                   height: `${totalStageHeightPx * previewScale}px`,
@@ -3078,7 +3503,7 @@ export default function App() {
                     </div>
                   </div>
                 </div>
-              </div>
+              </motion.div>
             </div>
           </section>
             </motion.div>
@@ -3137,6 +3562,8 @@ export default function App() {
                   zoomDragRef.current.moved = true;
                 }
               }
+              isDraggingZoomRef.current = true;
+              markZoomInteracting();
               setIsDraggingZoom(true);
             }}
             className={`no-print fixed inset-0 z-50 flex touch-none items-center justify-center overflow-hidden select-none ${
@@ -3195,19 +3622,20 @@ export default function App() {
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.92 }}
               transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-              className="am-glass-btn absolute top-[calc(1.25rem+env(safe-area-inset-top))] right-4 z-40 flex h-9 w-9 items-center justify-center rounded-full text-[#1D1D1F] sm:right-5 dark:text-[#F5F5F7]"
+              className="am-glass-capsule absolute top-[calc(1.25rem+env(safe-area-inset-top))] right-4 z-40 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full text-[#1D1D1F] transition-colors hover:bg-white/80 sm:right-5 dark:text-[#F5F5F7] dark:hover:bg-[#3A3A3E]/80"
             >
               <X className="h-4 w-4" />
             </motion.button>
 
             {/* Persistent 2D Stage (stays mounted while modal is open for zero-lag switching) */}
             <motion.div
+              ref={zoomStageRef}
               aria-hidden={zoomMode !== "2d"}
               initial={{ opacity: 0, scale: 0.94, y: 12 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 10 }}
               transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-              style={{ willChange: "opacity, transform" }}
+              style={{ willChange: zoom2DSettled ? "auto" : "opacity, transform" }}
               className="relative z-10 flex items-center justify-center"
             >
               <div
@@ -3218,14 +3646,16 @@ export default function App() {
                 }`}
               >
                 <div
+                  ref={zoomCardRef}
                   data-zoom-card="true"
                   className="flex shrink-0 items-start gap-8"
                   style={{
-                    transform: `translate3d(${panOffset.x}px, ${panOffset.y}px, 0) scale(${zoomScale})`,
+                    transform: zoom2DSettled
+                      ? `translate(${panOffset.x}px, ${panOffset.y}px) scale(${zoomScale})`
+                      : `translate3d(${panOffset.x}px, ${panOffset.y}px, 0) scale(${zoomScale})`,
                     transformOrigin: "center center",
-                    transition: isDraggingZoom
-                      ? "none"
-                      : "transform 90ms cubic-bezier(0.16, 1, 0.3, 1)",
+                    willChange: zoom2DSettled ? "auto" : "transform",
+                    transition: "none",
                   }}
                 >
                   <div
@@ -3404,6 +3834,14 @@ export default function App() {
           setTourStep(0);
           setTourOpen(true);
         }}
+      />
+
+      <ReleaseUpdateModal
+        open={releasePopupOpen}
+        onClose={() => setReleasePopupOpen(false)}
+        releases={releases}
+        initialReleaseId={releases[0]?.id ?? ""}
+        zIndexBase={110}
       />
 
       <OnboardingTourOverlay
@@ -3640,6 +4078,10 @@ export default function App() {
                     <HelpCircle className="h-4 w-4 shrink-0 text-[#007AFF] dark:text-[#0A84FF]" />
                     <span>操作教程</span>
                   </button>
+                  <PWAInstallButton
+                    variant="drawer"
+                    onAction={() => setMobileMoreOpen(false)}
+                  />
                 </div>
 
                 <div className="space-y-1 border-t border-black/[0.07] pt-4 dark:border-white/[0.08]">
@@ -3748,6 +4190,7 @@ export default function App() {
           </div>
         )}
       </AnimatePresence>
+      <OfflineIndicator />
     </div>
   );
 }

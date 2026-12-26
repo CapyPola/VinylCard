@@ -3,16 +3,23 @@ import { Disc3 } from "lucide-react";
 import { Reorder } from "motion/react";
 import {
   canSpineFitText,
+  formatGenreDisplay,
   getCoverShadowSpec,
   getEffectiveCardDimensions,
+  groupTracksByCdDisc,
   groupTracksByVinylSide,
   isCdModuleVisible,
+  isCustomTextModuleId,
   isLpModuleVisible,
   normalizeCdModuleOrder,
   normalizeLpModuleOrder,
   PAPER_STOCK_OPTIONS,
+  resolveCdTrackColumns,
+  resolveCdTrackDisplayMode,
   resolveCoverArtCreditDisplay,
   resolveCoverRadiusPct,
+  resolveCustomTextModule,
+  resolveDisplayYear,
   resolveEffectiveAwards,
   resolveEffectiveCharacteristics,
   resolveEffectiveEditionInfo,
@@ -22,7 +29,9 @@ import {
   resolveMetaColumnWidths,
   resolveModuleFontFamily,
   resolveModuleFontScale,
+  resolveModuleFontWeight,
   resolveModuleTextAlign,
+  resolveModuleTextStyle,
   resolveMoreAlbumsRadiusPct,
   resolveShowSpineText,
   resolveSpineDisplayMode,
@@ -33,8 +42,13 @@ import {
 } from "../types/card";
 import {
   getCachedCoverColor,
+  getDefaultBarColor,
   resolveCoverDominantColor,
 } from "../utils/coverColor";
+import {
+  BADGE_FONT_FAMILY,
+  computeCenteredBadgeTextPosition,
+} from "../utils/textLayout";
 import { KinsokuText } from "./KinsokuText";
 
 export type VinylCardViewMode = "unfolded" | "front" | "back" | "spine";
@@ -52,6 +66,13 @@ interface VinylCardProps {
 }
 
 export const DEFAULT_COVER_PLACEHOLDER_URL = "/assets/default-cover.svg";
+export const DEFAULT_CD_COVER_PLACEHOLDER_URL = "/assets/default-cover-cd.svg";
+
+export function getDefaultCoverPlaceholderUrl(format?: "lp" | "cd"): string {
+  return format === "cd"
+    ? DEFAULT_CD_COVER_PLACEHOLDER_URL
+    : DEFAULT_COVER_PLACEHOLDER_URL;
+}
 
 const cosPublicOrigins = new Set<string>();
 
@@ -103,15 +124,21 @@ export function resolveDisplayCoverUrl(url: string): string {
   return `/api/image-proxy?url=${encodeURIComponent(url)}`;
 }
 
-export function resolveCoverWithFallback(url?: string): string {
-  return resolveDisplayCoverUrl((url ?? "").trim()) || DEFAULT_COVER_PLACEHOLDER_URL;
+export function resolveCoverWithFallback(
+  url?: string,
+  format?: "lp" | "cd"
+): string {
+  return (
+    resolveDisplayCoverUrl((url ?? "").trim()) ||
+    getDefaultCoverPlaceholderUrl(format)
+  );
 }
 
 export function handleCoverImageError(e: React.SyntheticEvent<HTMLImageElement>): void {
   const img = e.currentTarget;
   if (img.dataset.fallbackApplied === "1") return;
   img.dataset.fallbackApplied = "1";
-  img.src = DEFAULT_COVER_PLACEHOLDER_URL;
+  img.src = img.dataset.fallbackUrl || DEFAULT_COVER_PLACEHOLDER_URL;
 }
 
 export function formatPurchaseDateDisplay(raw?: string): string {
@@ -154,32 +181,45 @@ export const VinylCard: React.FC<VinylCardProps> = ({
   const coverRadiusPct = resolveCoverRadiusPct(card);
   const cdMoreAlbums = (card.cdMoreAlbums ?? []).filter((u) => u.trim().length > 0);
   const lpMoreAlbums = (card.lpMoreAlbums ?? []).filter((u) => u.trim().length > 0);
-  const cdModules = normalizeCdModuleOrder(card.cdModuleOrder);
+  const cdModules = normalizeCdModuleOrder(card.cdModuleOrder, card.customTextModules);
   const visibleCdModules = cdModules.filter((modId) => isCdModuleVisible(card, modId));
-  const lpModules = normalizeLpModuleOrder(card.lpModuleOrder);
+  const lpModules = normalizeLpModuleOrder(card.lpModuleOrder, card.customTextModules);
   const visibleLpModules = lpModules.filter((modId) => isLpModuleVisible(card, modId));
 
+  const defaultBarColor = getDefaultBarColor(card.cardFormat);
   const [autoBarColor, setAutoBarColor] = useState<string>(() =>
-    imgSrc ? getCachedCoverColor(imgSrc) ?? "#C8C1B4" : "#C8C1B4"
+    imgSrc ? getCachedCoverColor(imgSrc) ?? defaultBarColor : defaultBarColor
   );
 
   useEffect(() => {
     let active = true;
     if (!imgSrc) {
-      setAutoBarColor("#C8C1B4");
+      setAutoBarColor(defaultBarColor);
       return;
     }
     const cached = getCachedCoverColor(imgSrc);
     if (cached) {
       setAutoBarColor(cached);
     }
-    resolveCoverDominantColor(imgSrc).then((hex) => {
+    resolveCoverDominantColor(imgSrc, defaultBarColor).then((hex) => {
       if (active) setAutoBarColor(hex);
     });
     return () => {
       active = false;
     };
-  }, [imgSrc]);
+  }, [imgSrc, defaultBarColor]);
+
+  const [, setBadgeFontsVersion] = useState(0);
+  useEffect(() => {
+    if (typeof document === "undefined" || !document.fonts?.ready) return;
+    let active = true;
+    document.fonts.ready.then(() => {
+      if (active) setBadgeFontsVersion((v) => v + 1);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const effectiveBarColor = (card.customBarColor ?? "").trim() || autoBarColor;
 
@@ -188,15 +228,26 @@ export const VinylCard: React.FC<VinylCardProps> = ({
       card.originalYear.trim() ||
       (card.originalRegion ?? "").trim()
   );
+  const hasPromoMeta = Boolean(
+    (card.promoLabel ?? "").trim() ||
+      (card.promoYear ?? "").trim() ||
+      (card.promoRegion ?? "").trim()
+  );
   const hasReissueMeta = Boolean(
     card.reissueLabel.trim() || card.reissueYear.trim() || card.reissueRegion.trim()
   );
-  const hasRightColumn = hasOriginalMeta || hasReissueMeta || Boolean(card.catalogNumber.trim());
+  const hasRightColumn =
+    hasOriginalMeta || hasPromoMeta || hasReissueMeta || Boolean(card.catalogNumber.trim());
 
   const originalParts = [
     card.originalLabel.trim(),
     card.originalYear.trim(),
     (card.originalRegion ?? "").trim(),
+  ].filter(Boolean);
+  const promoParts = [
+    (card.promoLabel ?? "").trim(),
+    (card.promoYear ?? "").trim(),
+    (card.promoRegion ?? "").trim(),
   ].filter(Boolean);
   const reissueParts = [
     card.reissueLabel.trim(),
@@ -246,9 +297,123 @@ export const VinylCard: React.FC<VinylCardProps> = ({
   };
 
   const backArtistText = formatBackArtistDisplay(card.personnel);
-  const backYearText = card.originalYear.trim();
+  const backYearText = resolveDisplayYear(card);
   const backLeftLabel = backArtistText || (backYearText ? "" : "Archival Sleeve");
   const metaCols = resolveMetaColumnWidths(card);
+
+  const renderPressingBadge = (
+    mode: "promo" | "first" | "reissue",
+    isCdSize: boolean
+  ) => {
+    const height = isCdSize ? 10 : 12;
+    const width = mode === "promo" ? (isCdSize ? 20 : 24) : height;
+    const strokeScale = isCdSize ? 0.86 : 1;
+    const strokeW = Math.max(0.75, strokeScale);
+    const fontSize = 7.5 * strokeScale;
+    const metaScale = getModuleScale("editionMeta");
+    const lineHeight1x = isCdSize ? 10.5 * metaScale : 13 * metaScale;
+    const topOffset = Math.max(0, (lineHeight1x - height) / 2);
+
+    // 10x internal viewBox prevents browser minimum font-size clamping while keeping
+    // vector edges sharp and matching Canvas export proportions exactly.
+    const vbScale = 10;
+    const vbW = width * vbScale;
+    const vbH = height * vbScale;
+    const vbStrokeW = strokeW * vbScale;
+    const vbFontSize = fontSize * vbScale;
+    const label = mode === "promo" ? "見本" : mode === "first" ? "首" : "再";
+    const pos = computeCenteredBadgeTextPosition(
+      label,
+      vbW / 2,
+      vbH / 2,
+      vbFontSize,
+      700,
+      BADGE_FONT_FAMILY
+    );
+
+    return (
+      <svg
+        width={width}
+        height={height}
+        viewBox={`0 0 ${vbW} ${vbH}`}
+        aria-hidden="true"
+        className="block shrink-0 overflow-visible"
+        style={{
+          marginTop: `${topOffset}px`,
+          fontFamily: "var(--font-card)",
+        }}
+      >
+        {mode === "promo" ? (
+          <>
+            <rect
+              x={vbStrokeW / 2}
+              y={vbStrokeW / 2}
+              width={vbW - vbStrokeW}
+              height={vbH - vbStrokeW}
+              rx={(vbH - vbStrokeW) / 2}
+              ry={(vbH - vbStrokeW) / 2}
+              fill="none"
+              stroke={stock.inkHex}
+              strokeWidth={vbStrokeW}
+            />
+            <text
+              x={pos.drawX}
+              y={pos.drawY}
+              fill={stock.inkHex}
+              fontSize={vbFontSize}
+              fontWeight={700}
+              textAnchor="start"
+              style={{ fontFamily: BADGE_FONT_FAMILY }}
+            >
+              {label}
+            </text>
+          </>
+        ) : mode === "first" ? (
+          <>
+            <circle
+              cx={vbW / 2}
+              cy={vbH / 2}
+              r={vbH / 2 - vbStrokeW / 2}
+              fill="none"
+              stroke={stock.inkHex}
+              strokeWidth={vbStrokeW}
+            />
+            <text
+              x={pos.drawX}
+              y={pos.drawY}
+              fill={stock.inkHex}
+              fontSize={vbFontSize}
+              fontWeight={700}
+              textAnchor="start"
+              style={{ fontFamily: BADGE_FONT_FAMILY }}
+            >
+              {label}
+            </text>
+          </>
+        ) : (
+          <>
+            <circle
+              cx={vbW / 2}
+              cy={vbH / 2}
+              r={vbH / 2}
+              fill={stock.inkHex}
+            />
+            <text
+              x={pos.drawX}
+              y={pos.drawY}
+              fill={stock.bgHex}
+              fontSize={vbFontSize}
+              fontWeight={700}
+              textAnchor="start"
+              style={{ fontFamily: BADGE_FONT_FAMILY }}
+            >
+              {label}
+            </text>
+          </>
+        )}
+      </svg>
+    );
+  };
 
   const getModuleFont = (moduleId: CardTextModuleId) =>
     resolveModuleFontFamily(card, moduleId);
@@ -256,6 +421,12 @@ export const VinylCard: React.FC<VinylCardProps> = ({
     resolveModuleFontScale(card, moduleId);
   const getModuleAlign = (moduleId: CardTextModuleId): CardTextAlign =>
     resolveModuleTextAlign(card, moduleId);
+  const getModuleWeight = (moduleId: CardTextModuleId, defaultWeight: number): number =>
+    resolveModuleFontWeight(card, moduleId, defaultWeight);
+  const getModuleItalic = (moduleId: CardTextModuleId): "normal" | "italic" =>
+    resolveModuleTextStyle(card, moduleId).italic ? "italic" : "normal";
+  const isModuleUnderline = (moduleId: CardTextModuleId): boolean =>
+    resolveModuleTextStyle(card, moduleId).underline;
 
   const resolveHeadingAlign = (align: CardTextAlign): "left" | "center" | "right" =>
     align === "center" ? "center" : align === "right" ? "right" : "left";
@@ -340,13 +511,13 @@ export const VinylCard: React.FC<VinylCardProps> = ({
           >
             <KinsokuText
               as="div"
-              text={card.title.trim() || "Untitled Album"}
+              text={card.title.trim() ? card.title : "Untitled Album"}
               fontFamily={backFont}
               fontSizePx={16 * backScale}
               lineHeightPx={19 * backScale}
               fontWeight={700}
               letterSpacingEm={-0.015}
-              whiteSpace="normal"
+              whiteSpace="pre-wrap"
               align="left"
               explicitWidthPx={dims.widthPxPreview - 36}
               className="font-bold tracking-[-0.015em]"
@@ -498,7 +669,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
             lineHeight: `${13 * backScale}px`,
           }}
         >
-          <span className="truncate">{card.genre.trim() || "Archive"}</span>
+          <span className="truncate">{formatGenreDisplay(card.genre) || "Archive"}</span>
         </div>
       </div>
     </div>
@@ -539,6 +710,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
     const lpLeftColW = hasRightColumn ? lpDividerOffsetX - 12 : lpContentW;
     const lpRightColW = hasRightColumn ? lpContentW - lpDividerOffsetX - 1 - 12 : 0;
     const lpMetaTextW = Math.max(20, lpRightColW - 16);
+    const lpPromoMetaTextW = Math.max(20, lpRightColW - 28);
 
     const genreAlign = getModuleAlign("genre");
     const titleAlign = getModuleAlign("title");
@@ -570,16 +742,18 @@ export const VinylCard: React.FC<VinylCardProps> = ({
       >
         <KinsokuText
           as="div"
-          text={card.genre.trim() || "Genre / Style"}
+          text={formatGenreDisplay(card.genre) || "Genre / Style"}
           fontFamily={getModuleFont("genre")}
           fontSizePx={20 * genreScale}
           lineHeightPx={23 * genreScale}
-          fontWeight={700}
+          fontWeight={getModuleWeight("genre", 700)}
+          fontStyle={getModuleItalic("genre")}
+          underline={isModuleUnderline("genre")}
           letterSpacingEm={-0.015}
           whiteSpace="normal"
           align={genreAlign}
           explicitWidthPx={lpContentW}
-          className="font-bold tracking-[-0.015em]"
+          className="tracking-[-0.015em]"
           style={{
             color: stock.inkHex,
             fontSize: `${20 * genreScale}px`,
@@ -603,6 +777,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
           >
             <img
               src={imgSrc || DEFAULT_COVER_PLACEHOLDER_URL}
+              data-fallback-url={DEFAULT_COVER_PLACEHOLDER_URL}
               alt={`${card.title || "未命名专辑"} album cover`}
               referrerPolicy="no-referrer"
               draggable={false}
@@ -620,16 +795,18 @@ export const VinylCard: React.FC<VinylCardProps> = ({
       >
         <KinsokuText
           as="h2"
-          text={card.title.trim() || "Untitled Album"}
+          text={card.title.trim() ? card.title : "Untitled Album"}
           fontFamily={getModuleFont("title")}
           fontSizePx={20 * titleScale}
           lineHeightPx={23 * titleScale}
-          fontWeight={700}
+          fontWeight={getModuleWeight("title", 700)}
+          fontStyle={getModuleItalic("title")}
+          underline={isModuleUnderline("title")}
           letterSpacingEm={-0.02}
-          whiteSpace="normal"
+          whiteSpace="pre-wrap"
           align={titleAlign}
           explicitWidthPx={lpContentW}
-          className="font-bold tracking-[-0.02em]"
+          className="tracking-[-0.02em]"
           style={{
             color: stock.inkHex,
             fontSize: `${20 * titleScale}px`,
@@ -646,7 +823,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
       <div className="flex shrink-0 items-center justify-between py-[4px]">
         <div
           {...personnelProps}
-          className={`min-w-0 shrink-0 font-medium self-center ${
+          className={`min-w-0 shrink-0 self-center ${
             hasRightColumn ? "pr-[12px]" : ""
           } ${personnelProps.className ?? ""}`}
           style={{
@@ -663,7 +840,9 @@ export const VinylCard: React.FC<VinylCardProps> = ({
             fontFamily={getModuleFont("personnel")}
             fontSizePx={10 * personnelScale}
             lineHeightPx={14 * personnelScale}
-            fontWeight={500}
+            fontWeight={getModuleWeight("personnel", 500)}
+            fontStyle={getModuleItalic("personnel")}
+            underline={isModuleUnderline("personnel")}
             whiteSpace="pre-line"
             align={personnelAlign}
             explicitWidthPx={lpLeftColW}
@@ -679,7 +858,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
             />
             <div
               {...editionMetaProps}
-              className={`min-w-0 shrink-0 pl-[12px] flex flex-col justify-center font-medium tabular-nums self-center ${
+              className={`min-w-0 shrink-0 pl-[12px] flex flex-col justify-center tabular-nums self-center ${
                 editionMetaProps.className ?? ""
               }`}
               style={{
@@ -690,7 +869,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                 lineHeight: `${13 * editionMetaScale}px`,
               }}
             >
-              {hasOriginalMeta && (
+              {hasPromoMeta && (
                 <div
                   className="flex items-start gap-[4px]"
                   style={{
@@ -698,28 +877,47 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                     textAlign: editionMetaAlign,
                   }}
                 >
-                  <span
-                    className="mt-[0.5px] inline-flex items-center justify-center rounded-full shrink-0"
-                    style={{
-                      width: "12px",
-                      height: "12px",
-                      backgroundColor: stock.inkHex,
-                      color: stock.bgHex,
-                      fontSize: "7.5px",
-                      fontWeight: 700,
-                      lineHeight: 1,
-                      textAlign: "center",
-                    }}
-                  >
-                    首
-                  </span>
+                  {renderPressingBadge("promo", false)}
+                  <KinsokuText
+                    as="span"
+                    text={promoParts.join(" / ")}
+                    fontFamily={getModuleFont("editionMeta")}
+                    fontSizePx={9.5 * editionMetaScale}
+                    lineHeightPx={13 * editionMetaScale}
+                    fontWeight={getModuleWeight("editionMeta", 500)}
+                    fontStyle={getModuleItalic("editionMeta")}
+                    underline={isModuleUnderline("editionMeta")}
+                    tabularNums
+                    whiteSpace="normal"
+                    align={editionMetaAlign}
+                    explicitWidthPx={lpPromoMetaTextW}
+                    className={`min-w-0 whitespace-normal ${
+                      editionMetaAlign === "left" || editionMetaAlign === "justify"
+                        ? "flex-1"
+                        : ""
+                    }`}
+                  />
+                </div>
+              )}
+
+              {hasOriginalMeta && (
+                <div
+                  className={`${hasPromoMeta ? "mt-[2px] " : ""}flex items-start gap-[4px]`}
+                  style={{
+                    justifyContent: editionMetaFlexJustify,
+                    textAlign: editionMetaAlign,
+                  }}
+                >
+                  {renderPressingBadge("first", false)}
                   <KinsokuText
                     as="span"
                     text={originalParts.join(" / ")}
                     fontFamily={getModuleFont("editionMeta")}
                     fontSizePx={9.5 * editionMetaScale}
                     lineHeightPx={13 * editionMetaScale}
-                    fontWeight={500}
+                    fontWeight={getModuleWeight("editionMeta", 500)}
+                    fontStyle={getModuleItalic("editionMeta")}
+                    underline={isModuleUnderline("editionMeta")}
                     tabularNums
                     whiteSpace="normal"
                     align={editionMetaAlign}
@@ -735,34 +933,22 @@ export const VinylCard: React.FC<VinylCardProps> = ({
 
               {hasReissueMeta && (
                 <div
-                  className="mt-[2px] flex items-start gap-[4px]"
+                  className={`${hasPromoMeta || hasOriginalMeta ? "mt-[2px] " : ""}flex items-start gap-[4px]`}
                   style={{
                     justifyContent: editionMetaFlexJustify,
                     textAlign: editionMetaAlign,
                   }}
                 >
-                  <span
-                    className="mt-[0.5px] inline-flex items-center justify-center rounded-full shrink-0"
-                    style={{
-                      width: "12px",
-                      height: "12px",
-                      backgroundColor: stock.inkHex,
-                      color: stock.bgHex,
-                      fontSize: "7.5px",
-                      fontWeight: 700,
-                      lineHeight: 1,
-                      textAlign: "center",
-                    }}
-                  >
-                    再
-                  </span>
+                  {renderPressingBadge("reissue", false)}
                   <KinsokuText
                     as="span"
                     text={reissueParts.join(" / ")}
                     fontFamily={getModuleFont("editionMeta")}
                     fontSizePx={9.5 * editionMetaScale}
                     lineHeightPx={13 * editionMetaScale}
-                    fontWeight={500}
+                    fontWeight={getModuleWeight("editionMeta", 500)}
+                    fontStyle={getModuleItalic("editionMeta")}
+                    underline={isModuleUnderline("editionMeta")}
                     tabularNums
                     whiteSpace="normal"
                     align={editionMetaAlign}
@@ -783,13 +969,15 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                   fontFamily={getModuleFont("editionMeta")}
                   fontSizePx={9.5 * editionMetaScale}
                   lineHeightPx={13 * editionMetaScale}
-                  fontWeight={500}
+                  fontWeight={getModuleWeight("editionMeta", 500)}
+                  fontStyle={getModuleItalic("editionMeta")}
+                  underline={isModuleUnderline("editionMeta")}
                   letterSpacingEm={0.01}
                   tabularNums
                   whiteSpace="normal"
                   align={editionMetaAlign === "justify" ? "left" : editionMetaAlign}
                   explicitWidthPx={Math.max(20, lpRightColW)}
-                  className="mt-[2px] tracking-[0.01em] tabular-nums whitespace-normal"
+                  className={`${hasPromoMeta || hasOriginalMeta || hasReissueMeta ? "mt-[2px] " : ""}tracking-[0.01em] tabular-nums whitespace-normal`}
                 />
               )}
             </div>
@@ -839,7 +1027,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                   <div key="tagline">
                     <div
                       {...taglineProps}
-                      className={`py-[4.5px] font-bold ${taglineProps.className ?? ""}`}
+                      className={`py-[4.5px] ${taglineProps.className ?? ""}`}
                       style={{
                         color: stock.inkHex,
                         fontFamily: getModuleFont("tagline"),
@@ -853,7 +1041,9 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                         fontFamily={getModuleFont("tagline")}
                         fontSizePx={10.5 * taglineScale}
                         lineHeightPx={14 * taglineScale}
-                        fontWeight={700}
+                        fontWeight={getModuleWeight("tagline", 700)}
+                        fontStyle={getModuleItalic("tagline")}
+                        underline={isModuleUnderline("tagline")}
                         whiteSpace="pre-line"
                         align={taglineAlign}
                         explicitWidthPx={lpContentW}
@@ -889,7 +1079,9 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                         fontFamily={getModuleFont("editionInfo")}
                         fontSizePx={8.2 * editionInfoScale}
                         lineHeightPx={11.5 * editionInfoScale}
-                        fontWeight={400}
+                        fontWeight={getModuleWeight("editionInfo", 400)}
+                        fontStyle={getModuleItalic("editionInfo")}
+                        underline={isModuleUnderline("editionInfo")}
                         whiteSpace="pre-line"
                         align={editionInfoAlign}
                         explicitWidthPx={lpContentW}
@@ -922,7 +1114,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                           textAlign: resolveHeadingAlign(awardsAlign),
                         }}
                       >
-                        奖项/评价
+                        奖项与评价
                       </div>
                       <ul
                         className="space-y-[3px]"
@@ -939,7 +1131,9 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                             fontFamily={getModuleFont("awards")}
                             fontSizePx={8.2 * awardsScale}
                             lineHeightPx={11.5 * awardsScale}
-                            fontWeight={400}
+                            fontWeight={getModuleWeight("awards", 400)}
+                            fontStyle={getModuleItalic("awards")}
+                            underline={isModuleUnderline("awards")}
                             whiteSpace="pre-line"
                             align={awardsAlign}
                             explicitWidthPx={lpContentW}
@@ -1007,7 +1201,9 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                                     fontFamily={getModuleFont("tracks")}
                                     fontSizePx={8 * tracksScale}
                                     lineHeightPx={11 * tracksScale}
-                                    fontWeight={400}
+                                    fontWeight={getModuleWeight("tracks", 400)}
+                                    fontStyle={getModuleItalic("tracks")}
+                                    underline={isModuleUnderline("tracks")}
                                     tabularNums
                                     whiteSpace="normal"
                                     align={tracksAlign}
@@ -1038,7 +1234,9 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                               fontFamily={getModuleFont("tracks")}
                               fontSizePx={8 * tracksScale}
                               lineHeightPx={11 * tracksScale}
-                              fontWeight={400}
+                              fontWeight={getModuleWeight("tracks", 400)}
+                              fontStyle={getModuleItalic("tracks")}
+                              underline={isModuleUnderline("tracks")}
                               tabularNums
                               whiteSpace="normal"
                               align={tracksAlign}
@@ -1070,7 +1268,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                           textAlign: resolveHeadingAlign(characteristicsAlign),
                         }}
                       >
-                        音乐特性
+                        创作与幕后
                       </div>
                       <ul
                         className="space-y-[3px]"
@@ -1087,7 +1285,9 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                             fontFamily={getModuleFont("characteristics")}
                             fontSizePx={8.2 * characteristicsScale}
                             lineHeightPx={11.5 * characteristicsScale}
-                            fontWeight={400}
+                            fontWeight={getModuleWeight("characteristics", 400)}
+                            fontStyle={getModuleItalic("characteristics")}
+                            underline={isModuleUnderline("characteristics")}
                             whiteSpace="pre-line"
                             align={characteristicsAlign}
                             explicitWidthPx={lpContentW}
@@ -1126,13 +1326,13 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                           fontFamily={getModuleFont("coverCredit")}
                           fontSizePx={8 * coverCreditScale}
                           lineHeightPx={11 * coverCreditScale}
-                          fontWeight={500}
+                          fontWeight={getModuleWeight("coverCredit", 500)}
+                          fontStyle={getModuleItalic("coverCredit")}
+                          underline={isModuleUnderline("coverCredit")}
                           whiteSpace="pre-wrap"
                           align={coverCreditAlign}
                           explicitWidthPx={lpContentW}
-                          className={`${
-                            card.coverArtNote.trim() ? "mb-[4px]" : ""
-                          } font-medium`}
+                          className={card.coverArtNote.trim() ? "mb-[4px]" : ""}
                         />
                       )}
                       {card.coverArtNote.trim() && (
@@ -1142,7 +1342,9 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                           fontFamily={getModuleFont("coverCredit")}
                           fontSizePx={8 * coverCreditScale}
                           lineHeightPx={11 * coverCreditScale}
-                          fontWeight={400}
+                          fontWeight={getModuleWeight("coverCredit", 400)}
+                          fontStyle={getModuleItalic("coverCredit")}
+                          underline={isModuleUnderline("coverCredit")}
                           whiteSpace="pre-line"
                           align={coverCreditAlign}
                           explicitWidthPx={lpContentW}
@@ -1200,8 +1402,62 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                   </div>
                 );
               }
-              default:
-                return null;
+              default: {
+                if (!isCustomTextModuleId(modId)) return null;
+                const customMod = resolveCustomTextModule(card, modId);
+                if (!customMod) return null;
+                const customTitle = customMod.title.trim();
+                const customBody = customMod.content.trim();
+                if (!customTitle && !customBody) return null;
+                const customScale = getModuleScale(modId);
+                const customAlign = getModuleAlign(modId);
+                const customFont = getModuleFont(modId);
+                const customProps = getModuleInteractiveProps(modId);
+                return (
+                  <div key={modId}>
+                    <div
+                      {...customProps}
+                      className={`py-[4px] ${customProps.className ?? ""}`}
+                      style={{ fontFamily: customFont }}
+                    >
+                      {customTitle && (
+                        <div
+                          className={`${customBody ? "mb-[4px] " : ""}font-bold tracking-[0.02em]`}
+                          style={{
+                            color: stock.inkHex,
+                            fontSize: `${9 * customScale}px`,
+                            lineHeight: `${12 * customScale}px`,
+                            textAlign: resolveHeadingAlign(customAlign),
+                          }}
+                        >
+                          {customTitle}
+                        </div>
+                      )}
+                      {customBody && (
+                        <KinsokuText
+                          as="p"
+                          text={customBody}
+                          fontFamily={customFont}
+                          fontSizePx={8.2 * customScale}
+                          lineHeightPx={11.5 * customScale}
+                          fontWeight={getModuleWeight(modId, 400)}
+                          fontStyle={getModuleItalic(modId)}
+                          underline={isModuleUnderline(modId)}
+                          whiteSpace="pre-line"
+                          align={customAlign}
+                          explicitWidthPx={lpContentW}
+                          style={{
+                            color: stock.inkHex,
+                            fontSize: `${8.2 * customScale}px`,
+                            lineHeight: `${11.5 * customScale}px`,
+                          }}
+                        />
+                      )}
+                    </div>
+                    {dividerEl}
+                  </div>
+                );
+              }
             }
           };
 
@@ -1296,13 +1552,13 @@ export const VinylCard: React.FC<VinylCardProps> = ({
             >
               <KinsokuText
                 as="div"
-                text={card.title.trim() || "Untitled Album"}
+                text={card.title.trim() ? card.title : "Untitled Album"}
                 fontFamily={backFont}
                 fontSizePx={12 * backScale}
                 lineHeightPx={14.5 * backScale}
                 fontWeight={700}
                 letterSpacingEm={-0.015}
-                whiteSpace="normal"
+                whiteSpace="pre-wrap"
                 align="left"
                 explicitWidthPx={dims.widthPxPreview - 24}
                 className="font-bold tracking-[-0.015em]"
@@ -1458,7 +1714,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
               lineHeight: `${10 * backScale}px`,
             }}
           >
-            <span className="truncate">{card.genre.trim() || "CD Archive"}</span>
+            <span className="truncate">{formatGenreDisplay(card.genre) || "CD Archive"}</span>
           </div>
         </div>
       </div>
@@ -1501,34 +1757,54 @@ export const VinylCard: React.FC<VinylCardProps> = ({
       >
         {compactSpine ? (
           <div
-            className="w-full max-w-full truncate font-bold tracking-[0.01em]"
+            className="w-full max-w-full truncate whitespace-pre tracking-[0.01em]"
             style={{
               fontSize: `${(isCompactCd ? 8 : 9.5) * spineScale}px`,
               lineHeight: `${(isCompactCd ? 10 : 12) * spineScale}px`,
+              fontWeight: getModuleWeight("spine", 700),
+              fontStyle: getModuleItalic("spine"),
+              textDecoration: isModuleUnderline("spine") ? "underline" : undefined,
+              textUnderlineOffset: isModuleUnderline("spine") ? "0.14em" : undefined,
               textAlign: spineAlign,
             }}
           >
-            {(card.title.trim() || (isCompactCd ? "CD Album" : "LP Album")) +
-              (subParts ? ` · ${subParts}` : "")}
+            {((card.title.trim()
+              ? card.title.replace(/[\r\n]+/g, " ")
+              : isCompactCd
+                ? "CD Album"
+                : "LP Album") +
+              (subParts ? ` · ${subParts}` : ""))}
           </div>
         ) : (
           <div className={`flex w-full max-w-full flex-col justify-center ${spineFlexItems}`}>
             <div
-              className="w-full truncate font-bold tracking-[-0.01em]"
+              className="w-full truncate whitespace-pre tracking-[-0.01em]"
               style={{
                 fontSize: `${(isCompactCd ? 9 : 11) * spineScale}px`,
                 lineHeight: `${(isCompactCd ? 11.5 : 14) * spineScale}px`,
+                fontWeight: getModuleWeight("spine", 700),
+                fontStyle: getModuleItalic("spine"),
+                textDecoration: isModuleUnderline("spine") ? "underline" : undefined,
+                textUnderlineOffset: isModuleUnderline("spine") ? "0.14em" : undefined,
                 textAlign: spineAlign,
               }}
             >
-              {card.title.trim() || (isCompactCd ? "CD Album" : "LP Album")}
+              {card.title.trim()
+                ? card.title.replace(/[\r\n]+/g, " ")
+                : isCompactCd
+                  ? "CD Album"
+                  : "LP Album"}
             </div>
             {subParts && (
               <div
-                className="mt-[1px] w-full truncate font-medium opacity-65 tabular-nums"
+                className="mt-[1px] w-full truncate opacity-65 tabular-nums"
                 style={{
                   fontSize: `${(isCompactCd ? 7.5 : 9) * spineScale}px`,
                   lineHeight: `${(isCompactCd ? 9.5 : 11.5) * spineScale}px`,
+                  fontWeight: getModuleWeight("spine", 500),
+                  fontStyle: getModuleItalic("spine"),
+                  textDecoration: isModuleUnderline("spine") ? "underline" : undefined,
+                  textUnderlineOffset: isModuleUnderline("spine") ? "0.14em" : undefined,
                   textAlign: spineAlign,
                 }}
               >
@@ -1608,11 +1884,17 @@ export const VinylCard: React.FC<VinylCardProps> = ({
     const coverCreditScale = getModuleScale("coverCredit");
     const moreAlbumsScale = getModuleScale("moreAlbums");
 
+    const cdTrackDisplayMode = resolveCdTrackDisplayMode(card);
+    const cdTrackCols = resolveCdTrackColumns(card);
+    const cdDiscGroups =
+      cdTrackDisplayMode === "by-disc" ? groupTracksByCdDisc(tracks) : [];
+
     const cdContentW = dims.widthPxPreview - 24;
     const cdDividerOffsetX = cdContentW * metaCols.leftRatio;
     const cdLeftColW = hasRightColumn ? cdDividerOffsetX - 8 : cdContentW;
     const cdRightColW = hasRightColumn ? cdContentW - cdDividerOffsetX - 1 - 8 : 0;
     const cdMetaTextW = Math.max(16, cdRightColW - 13);
+    const cdPromoMetaTextW = Math.max(16, cdRightColW - 23);
 
     const canReorderCdModules = !disableSelectionAndDrag && !printMode && Boolean(onChange);
 
@@ -1642,7 +1924,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
             <div key="tagline">
               <div
                 {...taglineProps}
-                className={`py-[3px] font-bold ${taglineProps.className ?? ""}`}
+                className={`py-[3px] ${taglineProps.className ?? ""}`}
                 style={{
                   color: stock.inkHex,
                   fontFamily: getModuleFont("tagline"),
@@ -1656,7 +1938,9 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                   fontFamily={getModuleFont("tagline")}
                   fontSizePx={8.5 * taglineScale}
                   lineHeightPx={11.5 * taglineScale}
-                  fontWeight={700}
+                  fontWeight={getModuleWeight("tagline", 700)}
+                  fontStyle={getModuleItalic("tagline")}
+                  underline={isModuleUnderline("tagline")}
                   whiteSpace="pre-line"
                   align={taglineAlign}
                   explicitWidthPx={cdContentW}
@@ -1692,7 +1976,9 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                   fontFamily={getModuleFont("editionInfo")}
                   fontSizePx={7.2 * editionInfoScale}
                   lineHeightPx={10 * editionInfoScale}
-                  fontWeight={400}
+                  fontWeight={getModuleWeight("editionInfo", 400)}
+                  fontStyle={getModuleItalic("editionInfo")}
+                  underline={isModuleUnderline("editionInfo")}
                   whiteSpace="pre-line"
                   align={editionInfoAlign}
                   explicitWidthPx={cdContentW}
@@ -1710,6 +1996,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
         case "tracks": {
           const tracksAlign = getModuleAlign("tracks");
           const trackItemAlign = tracksAlign === "justify" ? "left" : tracksAlign;
+          const cdTrackColW = cdTrackCols === 2 ? (cdContentW - 8) / 2 : cdContentW;
           return (
             <div key="tracks">
               <div
@@ -1728,27 +2015,87 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                 >
                   曲目列表
                 </div>
-                <ul
-                  className={`tabular-nums ${
-                    tracks.length >= 4
-                      ? "grid grid-cols-2 gap-x-[8px] gap-y-[1px]"
-                      : "space-y-[1px]"
-                  }`}
-                  style={{
-                    fontSize: `${7 * tracksScale}px`,
-                    lineHeight: `${9.5 * tracksScale}px`,
-                  }}
-                >
-                  {tracks.map((track, idx) => (
-                    <li
-                      key={idx}
-                      className="truncate"
-                      style={{ textAlign: trackItemAlign }}
-                    >
-                      {track}
-                    </li>
-                  ))}
-                </ul>
+                {cdTrackDisplayMode === "by-disc" ? (
+                  <div
+                    className="space-y-[5px] tabular-nums"
+                    style={{
+                      fontSize: `${7 * tracksScale}px`,
+                      lineHeight: `${9.5 * tracksScale}px`,
+                    }}
+                  >
+                    {cdDiscGroups.map((group, gIdx) => (
+                      <div key={group.discLabel || `disc-${gIdx}`} className="min-w-0">
+                        {group.discLabel && (
+                          <div
+                            className="mb-[1.5px] font-bold tracking-[0.04em] opacity-70"
+                            style={{
+                              fontSize: `${6.5 * tracksScale}px`,
+                              lineHeight: `${9 * tracksScale}px`,
+                              textAlign: resolveHeadingAlign(tracksAlign),
+                            }}
+                          >
+                            {group.discLabel}
+                          </div>
+                        )}
+                        <ul
+                          className={
+                            cdTrackCols === 2
+                              ? "grid grid-cols-2 gap-x-[8px] gap-y-[1px]"
+                              : "space-y-[1px]"
+                          }
+                        >
+                          {group.tracks.map((track, tIdx) => (
+                            <KinsokuText
+                              key={tIdx}
+                              as="li"
+                              text={track}
+                              fontFamily={getModuleFont("tracks")}
+                              fontSizePx={7 * tracksScale}
+                              lineHeightPx={9.5 * tracksScale}
+                              fontWeight={getModuleWeight("tracks", 400)}
+                              fontStyle={getModuleItalic("tracks")}
+                              underline={isModuleUnderline("tracks")}
+                              tabularNums
+                              whiteSpace="normal"
+                              align={trackItemAlign}
+                              explicitWidthPx={cdTrackColW}
+                            />
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <ul
+                    className={`tabular-nums ${
+                      cdTrackCols === 2
+                        ? "grid grid-cols-2 gap-x-[8px] gap-y-[1px]"
+                        : "space-y-[1px]"
+                    }`}
+                    style={{
+                      fontSize: `${7 * tracksScale}px`,
+                      lineHeight: `${9.5 * tracksScale}px`,
+                    }}
+                  >
+                    {tracks.map((track, idx) => (
+                      <KinsokuText
+                        key={idx}
+                        as="li"
+                        text={track}
+                        fontFamily={getModuleFont("tracks")}
+                        fontSizePx={7 * tracksScale}
+                        lineHeightPx={9.5 * tracksScale}
+                        fontWeight={getModuleWeight("tracks", 400)}
+                        fontStyle={getModuleItalic("tracks")}
+                        underline={isModuleUnderline("tracks")}
+                        tabularNums
+                        whiteSpace="normal"
+                        align={trackItemAlign}
+                        explicitWidthPx={cdTrackColW}
+                      />
+                    ))}
+                  </ul>
+                )}
               </div>
               {dividerEl}
             </div>
@@ -1772,7 +2119,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                     textAlign: resolveHeadingAlign(awardsAlign),
                   }}
                 >
-                  奖项/评价
+                  奖项与评价
                 </div>
                 <ul
                   className="space-y-[2px]"
@@ -1789,7 +2136,9 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                       fontFamily={getModuleFont("awards")}
                       fontSizePx={7 * awardsScale}
                       lineHeightPx={9.5 * awardsScale}
-                      fontWeight={400}
+                      fontWeight={getModuleWeight("awards", 400)}
+                      fontStyle={getModuleItalic("awards")}
+                      underline={isModuleUnderline("awards")}
                       whiteSpace="pre-line"
                       align={awardsAlign}
                       explicitWidthPx={cdContentW}
@@ -1819,7 +2168,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                     textAlign: resolveHeadingAlign(characteristicsAlign),
                   }}
                 >
-                  音乐特性
+                  创作与幕后
                 </div>
                 <ul
                   className="space-y-[2px]"
@@ -1836,7 +2185,9 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                       fontFamily={getModuleFont("characteristics")}
                       fontSizePx={7 * characteristicsScale}
                       lineHeightPx={9.5 * characteristicsScale}
-                      fontWeight={400}
+                      fontWeight={getModuleWeight("characteristics", 400)}
+                      fontStyle={getModuleItalic("characteristics")}
+                      underline={isModuleUnderline("characteristics")}
                       whiteSpace="pre-line"
                       align={characteristicsAlign}
                       explicitWidthPx={cdContentW}
@@ -1875,13 +2226,13 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                     fontFamily={getModuleFont("coverCredit")}
                     fontSizePx={7 * coverCreditScale}
                     lineHeightPx={9.5 * coverCreditScale}
-                    fontWeight={500}
+                    fontWeight={getModuleWeight("coverCredit", 500)}
+                    fontStyle={getModuleItalic("coverCredit")}
+                    underline={isModuleUnderline("coverCredit")}
                     whiteSpace="pre-wrap"
                     align={coverCreditAlign}
                     explicitWidthPx={cdContentW}
-                    className={`${
-                      card.coverArtNote.trim() ? "mb-[2.5px]" : ""
-                    } font-medium`}
+                    className={card.coverArtNote.trim() ? "mb-[2.5px]" : ""}
                   />
                 )}
                 {card.coverArtNote.trim() && (
@@ -1891,7 +2242,9 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                     fontFamily={getModuleFont("coverCredit")}
                     fontSizePx={7 * coverCreditScale}
                     lineHeightPx={9.5 * coverCreditScale}
-                    fontWeight={400}
+                    fontWeight={getModuleWeight("coverCredit", 400)}
+                    fontStyle={getModuleItalic("coverCredit")}
+                    underline={isModuleUnderline("coverCredit")}
                     whiteSpace="pre-line"
                     align={coverCreditAlign}
                     explicitWidthPx={cdContentW}
@@ -1949,8 +2302,62 @@ export const VinylCard: React.FC<VinylCardProps> = ({
             </div>
           );
         }
-        default:
-          return null;
+        default: {
+          if (!isCustomTextModuleId(modId)) return null;
+          const customMod = resolveCustomTextModule(card, modId);
+          if (!customMod) return null;
+          const customTitle = customMod.title.trim();
+          const customBody = customMod.content.trim();
+          if (!customTitle && !customBody) return null;
+          const customScale = getModuleScale(modId);
+          const customAlign = getModuleAlign(modId);
+          const customFont = getModuleFont(modId);
+          const customProps = getModuleInteractiveProps(modId);
+          return (
+            <div key={modId}>
+              <div
+                {...customProps}
+                className={`py-[3px] ${customProps.className ?? ""}`}
+                style={{ fontFamily: customFont }}
+              >
+                {customTitle && (
+                  <div
+                    className={`${customBody ? "mb-[2.5px] " : ""}font-bold tracking-[0.02em]`}
+                    style={{
+                      color: stock.inkHex,
+                      fontSize: `${7.5 * customScale}px`,
+                      lineHeight: `${10 * customScale}px`,
+                      textAlign: resolveHeadingAlign(customAlign),
+                    }}
+                  >
+                    {customTitle}
+                  </div>
+                )}
+                {customBody && (
+                  <KinsokuText
+                    as="p"
+                    text={customBody}
+                    fontFamily={customFont}
+                    fontSizePx={7.2 * customScale}
+                    lineHeightPx={10 * customScale}
+                    fontWeight={getModuleWeight(modId, 400)}
+                    fontStyle={getModuleItalic(modId)}
+                    underline={isModuleUnderline(modId)}
+                    whiteSpace="pre-line"
+                    align={customAlign}
+                    explicitWidthPx={cdContentW}
+                    style={{
+                      color: stock.inkHex,
+                      fontSize: `${7.2 * customScale}px`,
+                      lineHeight: `${10 * customScale}px`,
+                    }}
+                  />
+                )}
+              </div>
+              {dividerEl}
+            </div>
+          );
+        }
       }
     };
 
@@ -1984,16 +2391,18 @@ export const VinylCard: React.FC<VinylCardProps> = ({
         >
           <KinsokuText
             as="div"
-            text={card.genre.trim() || "Genre / Style"}
+            text={formatGenreDisplay(card.genre) || "Genre / Style"}
             fontFamily={getModuleFont("genre")}
             fontSizePx={13.5 * genreScale}
             lineHeightPx={16 * genreScale}
-            fontWeight={700}
+            fontWeight={getModuleWeight("genre", 700)}
+            fontStyle={getModuleItalic("genre")}
+            underline={isModuleUnderline("genre")}
             letterSpacingEm={-0.015}
             whiteSpace="normal"
             align={genreAlign}
             explicitWidthPx={cdContentW}
-            className="font-bold tracking-[-0.015em]"
+            className="tracking-[-0.015em]"
             style={{
               color: stock.inkHex,
               fontSize: `${13.5 * genreScale}px`,
@@ -2016,7 +2425,8 @@ export const VinylCard: React.FC<VinylCardProps> = ({
               style={{ borderRadius: `${coverRadiusPct}%` }}
             >
               <img
-                src={imgSrc || DEFAULT_COVER_PLACEHOLDER_URL}
+                src={imgSrc || DEFAULT_CD_COVER_PLACEHOLDER_URL}
+                data-fallback-url={DEFAULT_CD_COVER_PLACEHOLDER_URL}
                 alt={`${card.title || "未命名专辑"} album cover`}
                 referrerPolicy="no-referrer"
                 draggable={false}
@@ -2034,16 +2444,18 @@ export const VinylCard: React.FC<VinylCardProps> = ({
         >
           <KinsokuText
             as="h2"
-            text={card.title.trim() || "Untitled Album"}
+            text={card.title.trim() ? card.title : "Untitled Album"}
             fontFamily={getModuleFont("title")}
             fontSizePx={15 * titleScale}
             lineHeightPx={17.5 * titleScale}
-            fontWeight={700}
+            fontWeight={getModuleWeight("title", 700)}
+            fontStyle={getModuleItalic("title")}
+            underline={isModuleUnderline("title")}
             letterSpacingEm={-0.02}
-            whiteSpace="normal"
+            whiteSpace="pre-wrap"
             align={titleAlign}
             explicitWidthPx={cdContentW}
-            className="font-bold tracking-[-0.02em]"
+            className="tracking-[-0.02em]"
             style={{
               color: stock.inkHex,
               fontSize: `${15 * titleScale}px`,
@@ -2060,7 +2472,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
         <div className="flex shrink-0 items-center justify-between py-[3px]">
           <div
             {...personnelProps}
-            className={`min-w-0 shrink-0 font-medium self-center ${
+            className={`min-w-0 shrink-0 self-center ${
               hasRightColumn ? "pr-[8px]" : ""
             } ${personnelProps.className ?? ""}`}
             style={{
@@ -2077,7 +2489,9 @@ export const VinylCard: React.FC<VinylCardProps> = ({
               fontFamily={getModuleFont("personnel")}
               fontSizePx={8.5 * personnelScale}
               lineHeightPx={11.5 * personnelScale}
-              fontWeight={500}
+              fontWeight={getModuleWeight("personnel", 500)}
+              fontStyle={getModuleItalic("personnel")}
+              underline={isModuleUnderline("personnel")}
               whiteSpace="pre-line"
               align={personnelAlign}
               explicitWidthPx={cdLeftColW}
@@ -2093,7 +2507,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
               />
               <div
                 {...editionMetaProps}
-                className={`min-w-0 shrink-0 pl-[8px] flex flex-col justify-center font-medium tabular-nums self-center ${
+                className={`min-w-0 shrink-0 pl-[8px] flex flex-col justify-center tabular-nums self-center ${
                   editionMetaProps.className ?? ""
                 }`}
                 style={{
@@ -2104,7 +2518,7 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                   lineHeight: `${10.5 * editionMetaScale}px`,
                 }}
               >
-                {hasOriginalMeta && (
+                {hasPromoMeta && (
                   <div
                     className="flex items-start gap-[3px]"
                     style={{
@@ -2112,28 +2526,47 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                       textAlign: editionMetaAlign,
                     }}
                   >
-                    <span
-                      className="mt-[0.5px] inline-flex items-center justify-center rounded-full shrink-0"
-                      style={{
-                        width: "10px",
-                        height: "10px",
-                        backgroundColor: stock.inkHex,
-                        color: stock.bgHex,
-                        fontSize: "6.5px",
-                        fontWeight: 700,
-                        lineHeight: 1,
-                        textAlign: "center",
-                      }}
-                    >
-                      首
-                    </span>
+                    {renderPressingBadge("promo", true)}
+                    <KinsokuText
+                      as="span"
+                      text={promoParts.join(" / ")}
+                      fontFamily={getModuleFont("editionMeta")}
+                      fontSizePx={8 * editionMetaScale}
+                      lineHeightPx={10.5 * editionMetaScale}
+                      fontWeight={getModuleWeight("editionMeta", 500)}
+                      fontStyle={getModuleItalic("editionMeta")}
+                      underline={isModuleUnderline("editionMeta")}
+                      tabularNums
+                      whiteSpace="normal"
+                      align={editionMetaAlign}
+                      explicitWidthPx={cdPromoMetaTextW}
+                      className={`min-w-0 whitespace-normal ${
+                        editionMetaAlign === "left" || editionMetaAlign === "justify"
+                          ? "flex-1"
+                          : ""
+                      }`}
+                    />
+                  </div>
+                )}
+
+                {hasOriginalMeta && (
+                  <div
+                    className={`${hasPromoMeta ? "mt-[1.5px] " : ""}flex items-start gap-[3px]`}
+                    style={{
+                      justifyContent: editionMetaFlexJustify,
+                      textAlign: editionMetaAlign,
+                    }}
+                  >
+                    {renderPressingBadge("first", true)}
                     <KinsokuText
                       as="span"
                       text={originalParts.join(" / ")}
                       fontFamily={getModuleFont("editionMeta")}
                       fontSizePx={8 * editionMetaScale}
                       lineHeightPx={10.5 * editionMetaScale}
-                      fontWeight={500}
+                      fontWeight={getModuleWeight("editionMeta", 500)}
+                      fontStyle={getModuleItalic("editionMeta")}
+                      underline={isModuleUnderline("editionMeta")}
                       tabularNums
                       whiteSpace="normal"
                       align={editionMetaAlign}
@@ -2149,34 +2582,22 @@ export const VinylCard: React.FC<VinylCardProps> = ({
 
                 {hasReissueMeta && (
                   <div
-                    className="mt-[1.5px] flex items-start gap-[3px]"
+                    className={`${hasPromoMeta || hasOriginalMeta ? "mt-[1.5px] " : ""}flex items-start gap-[3px]`}
                     style={{
                       justifyContent: editionMetaFlexJustify,
                       textAlign: editionMetaAlign,
                     }}
                   >
-                    <span
-                      className="mt-[0.5px] inline-flex items-center justify-center rounded-full shrink-0"
-                      style={{
-                        width: "10px",
-                        height: "10px",
-                        backgroundColor: stock.inkHex,
-                        color: stock.bgHex,
-                        fontSize: "6.5px",
-                        fontWeight: 700,
-                        lineHeight: 1,
-                        textAlign: "center",
-                      }}
-                    >
-                      再
-                    </span>
+                    {renderPressingBadge("reissue", true)}
                     <KinsokuText
                       as="span"
                       text={reissueParts.join(" / ")}
                       fontFamily={getModuleFont("editionMeta")}
                       fontSizePx={8 * editionMetaScale}
                       lineHeightPx={10.5 * editionMetaScale}
-                      fontWeight={500}
+                      fontWeight={getModuleWeight("editionMeta", 500)}
+                      fontStyle={getModuleItalic("editionMeta")}
+                      underline={isModuleUnderline("editionMeta")}
                       tabularNums
                       whiteSpace="normal"
                       align={editionMetaAlign}
@@ -2197,13 +2618,15 @@ export const VinylCard: React.FC<VinylCardProps> = ({
                     fontFamily={getModuleFont("editionMeta")}
                     fontSizePx={8 * editionMetaScale}
                     lineHeightPx={10.5 * editionMetaScale}
-                    fontWeight={500}
+                    fontWeight={getModuleWeight("editionMeta", 500)}
+                    fontStyle={getModuleItalic("editionMeta")}
+                    underline={isModuleUnderline("editionMeta")}
                     letterSpacingEm={0.01}
                     tabularNums
                     whiteSpace="normal"
                     align={editionMetaAlign === "justify" ? "left" : editionMetaAlign}
                     explicitWidthPx={Math.max(16, cdRightColW)}
-                    className="mt-[1.5px] tracking-[0.01em] tabular-nums whitespace-normal"
+                    className={`${hasPromoMeta || hasOriginalMeta || hasReissueMeta ? "mt-[1.5px] " : ""}tracking-[0.01em] tabular-nums whitespace-normal`}
                   />
                 )}
               </div>

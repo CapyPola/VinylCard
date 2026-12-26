@@ -6,6 +6,7 @@ import {
   tryUploadMediaToServer,
 } from "../utils/imageProcessor";
 import { handleCoverImageError, resolveCoverWithFallback } from "./VinylCard";
+import { resolveStreamingUrlWithFallback } from "../utils/streamingClientFallback";
 
 interface CoverUploadPanelProps {
   currentCoverUrl: string;
@@ -156,26 +157,15 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
     setNotice(null);
     setResolvingUrl(true);
     try {
-      const resp = await fetch("/api/resolve-url", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: extracted }),
-      });
-      const data = (await resp.json().catch(() => ({}))) as {
-        source?: string;
-        title?: string;
-        coverUrl?: string;
-        error?: string;
-      };
-
-      if (resp.ok && data.coverUrl) {
-        onSelectCover(data.coverUrl);
+      const resolved = await resolveStreamingUrlWithFallback(extracted);
+      if (resolved.ok && resolved.data.coverUrl) {
+        onSelectCover(resolved.data.coverUrl);
         setNotice({
           tone: "info",
           text:
-            data.source === "image"
+            resolved.data.source === "image"
               ? "已直接保存网络图片直链，不占用服务器图片存储空间。"
-              : `已从《${data.title || "流媒体专辑"}》提取并应用封面，不占用服务器图片存储空间。`,
+              : `已从《${resolved.data.title || "流媒体专辑"}》提取并应用封面，不占用服务器图片存储空间。`,
         });
         return;
       }
@@ -193,7 +183,7 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
       }
 
       setError(
-        data.error ||
+        (!resolved.ok ? resolved.error : "") ||
           "未能从该链接获取到专辑封面，请确认链接有效或改用网络图片直链"
       );
     } catch {
@@ -214,9 +204,11 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
     }
   };
 
+  const hasCover = Boolean(currentCoverUrl);
+
   return (
     <div className={compact ? "space-y-3.5" : "space-y-6"}>
-      {/* Local Upload Dropzone */}
+      {/* Unified Cover Preview & Local Upload */}
       <div>
         <div className={`flex items-baseline justify-between gap-2 ${compact ? "mb-1.5" : "mb-2"}`}>
           <span
@@ -228,8 +220,14 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
           >
             本地上传唱片封面
           </span>
-          <span className={compact ? "text-[11px] text-[#6E6E73] dark:text-[#98989D]" : "text-xs text-[#6E6E73] dark:text-[#98989D]"}>
-            自动居中裁切为 1:1 方形封套
+          <span
+            className={
+              compact
+                ? "text-[11px] text-[#6E6E73] dark:text-[#98989D]"
+                : "text-xs text-[#6E6E73] dark:text-[#98989D]"
+            }
+          >
+            将自动居中裁切为方形
           </span>
         </div>
 
@@ -240,48 +238,116 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
           }}
           onDragLeave={() => setIsDragging(false)}
           onDrop={handleDrop}
-          onClick={() => fileInputRef.current?.click()}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
-              fileInputRef.current?.click();
-            }
-          }}
-          className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border border-black/[0.08] bg-black/[0.04] text-center transition-all hover:border-black/[0.18] hover:bg-black/[0.06] dark:border-white/[0.1] dark:bg-white/[0.07] dark:hover:border-white/[0.22] dark:hover:bg-white/[0.1] ${
-            compact ? "px-4 py-3.5" : "px-6 py-6"
+          onClick={!hasCover ? () => fileInputRef.current?.click() : undefined}
+          role={!hasCover ? "button" : undefined}
+          tabIndex={!hasCover ? 0 : undefined}
+          onKeyDown={
+            !hasCover
+              ? (e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    fileInputRef.current?.click();
+                  }
+                }
+              : undefined
+          }
+          className={`flex items-center justify-between gap-3 rounded-xl border transition-all ${
+            compact ? "p-2.5" : "p-3.5"
+          } ${
+            !hasCover
+              ? "cursor-pointer border-black/[0.08] bg-black/[0.035] hover:border-black/[0.18] hover:bg-black/[0.055] dark:border-white/[0.1] dark:bg-white/[0.05] dark:hover:border-white/[0.22] dark:hover:bg-white/[0.08]"
+              : "border-black/[0.08] bg-black/[0.035] dark:border-white/[0.1] dark:bg-white/[0.05]"
           } ${
             isDragging
               ? "!border-[#1D1D1F]/45 !bg-black/[0.08] ring-4 ring-black/10 dark:!border-white/45 dark:!bg-white/[0.14] dark:ring-white/15"
               : ""
           }`}
         >
-          <div
-            className={`flex items-center justify-center rounded-full bg-black/[0.06] text-[#1D1D1F] dark:bg-white/[0.12] dark:text-[#F5F5F7] ${
-              compact ? "mb-2 h-8 w-8" : "mb-2.5 h-10 w-10"
-            }`}
-          >
-            {processing ? (
-              <Loader2 className={`${compact ? "h-4 w-4" : "h-5 w-5"} animate-spin`} />
-            ) : (
-              <Upload className={compact ? "h-4 w-4" : "h-5 w-5"} />
-            )}
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                fileInputRef.current?.click();
+              }}
+              aria-label={hasCover ? "点击更换封面图片" : "点击选择封面图片"}
+              title={hasCover ? "点击更换封面图片" : "点击选择封面图片"}
+              className={`group relative flex shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-lg transition-colors ${
+                compact ? "h-14 w-14" : "h-20 w-20"
+              } ${
+                hasCover
+                  ? "border border-black/10 bg-[#F2F2F7] shadow-sm dark:border-white/15 dark:bg-[#2C2C2E]"
+                  : "border border-dashed border-black/[0.18] bg-black/[0.04] text-[#1D1D1F] hover:border-black/[0.3] hover:bg-black/[0.07] dark:border-white/[0.2] dark:bg-white/[0.08] dark:text-[#F5F5F7] dark:hover:border-white/[0.35] dark:hover:bg-white/[0.12]"
+              }`}
+            >
+              {hasCover ? (
+                <>
+                  <img
+                    src={resolveCoverWithFallback(currentCoverUrl)}
+                    alt="当前封面预览"
+                    referrerPolicy="no-referrer"
+                    onError={handleCoverImageError}
+                    className="h-full w-full object-cover"
+                  />
+                  <span
+                    className={`absolute inset-0 flex items-center justify-center bg-black/45 text-white transition-opacity ${
+                      processing ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                    }`}
+                  >
+                    {processing ? (
+                      <Loader2 className={`${compact ? "h-4 w-4" : "h-5 w-5"} animate-spin`} />
+                    ) : (
+                      <Upload className={compact ? "h-4 w-4" : "h-5 w-5"} />
+                    )}
+                  </span>
+                </>
+              ) : processing ? (
+                <Loader2 className={`${compact ? "h-4 w-4" : "h-5 w-5"} animate-spin`} />
+              ) : (
+                <Upload className={compact ? "h-4 w-4" : "h-5 w-5"} />
+              )}
+            </button>
+
+            <div className="min-w-0 flex-1">
+              <div
+                className={`font-medium text-[#1D1D1F] dark:text-[#F5F5F7] ${
+                  compact ? "text-xs" : "text-sm"
+                }`}
+              >
+                {processing
+                  ? "正在处理封面图片…"
+                  : hasCover
+                    ? "当前封面预览"
+                    : "拖拽封面图片到此，或点击选择文件"}
+              </div>
+              <div
+                className={`mt-0.5 text-[#6E6E73] dark:text-[#98989D] ${
+                  hasCover ? "truncate" : "leading-snug"
+                } ${compact ? "text-[11px]" : "text-xs"}`}
+              >
+                {hasCover
+                  ? currentCoverUrl.startsWith("data:")
+                    ? "本地上传图片"
+                    : currentCoverUrl
+                  : "单张上限 5MB，超出 1.5MB 将自动压缩，建议使用流媒体链接获取封面"}
+              </div>
+            </div>
           </div>
-          <div
-            className={`font-medium text-[#1D1D1F] dark:text-[#F5F5F7] ${
-              compact ? "text-xs" : "text-sm"
-            }`}
-          >
-            {processing ? "正在处理封面图片…" : "拖拽封面图片到此，或点击选择文件"}
-          </div>
-          <div
-            className={`text-[#6E6E73] dark:text-[#98989D] ${
-              compact ? "mt-0.5 text-[11px]" : "mt-1 text-xs"
-            }`}
-          >
-            ≤ 1.5 MB 保留原图，超出会自动压缩（超过 3 MB 会提醒）；流媒体/直链仅存链接
-          </div>
+
+          {hasCover && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelectCover("");
+              }}
+              className="am-glass-btn inline-flex h-9 shrink-0 items-center gap-1 rounded-full px-3.5 text-xs font-medium text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-white whitespace-nowrap"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>清除封面</span>
+            </button>
+          )}
+
           <input
             ref={fileInputRef}
             type="file"
@@ -359,74 +425,6 @@ export const CoverUploadPanel: React.FC<CoverUploadPanelProps> = ({
       {error && (
         <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2 text-xs text-red-700 dark:border-red-400/25 dark:bg-red-500/15 dark:text-red-300">
           {error}
-        </div>
-      )}
-
-      {/* Current Cover Preview & Clear */}
-      {currentCoverUrl && (
-        <div
-          className={
-            compact
-              ? "flex items-center justify-between gap-3 rounded-xl bg-black/[0.035] p-2.5 dark:bg-white/[0.05]"
-              : "border-t border-black/[0.06] pt-5 dark:border-white/[0.08]"
-          }
-        >
-          {compact ? (
-            <>
-              <div className="flex min-w-0 items-center gap-3">
-                <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-black/10 bg-[#F2F2F7] shadow-sm dark:border-white/15 dark:bg-[#2C2C2E]">
-                  <img
-                    src={resolveCoverWithFallback(currentCoverUrl)}
-                    alt="当前封面预览"
-                    referrerPolicy="no-referrer"
-                    onError={handleCoverImageError}
-                    className="h-full w-full object-cover"
-                  />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-medium text-[#1D1D1F] dark:text-[#F5F5F7]">
-                    当前封面预览
-                  </div>
-                  <div className="mt-0.5 truncate text-[11px] text-[#6E6E73] dark:text-[#98989D]">
-                    {currentCoverUrl.startsWith("data:")
-                      ? "本地上传图片"
-                      : currentCoverUrl}
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => onSelectCover("")}
-                className="am-glass-btn inline-flex h-9 shrink-0 items-center gap-1 rounded-full px-3.5 text-xs font-medium text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-white whitespace-nowrap"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                <span>清除封面</span>
-              </button>
-            </>
-          ) : (
-            <>
-              <div className="mb-2.5 flex items-center justify-between">
-                <span className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">当前封面预览</span>
-                <button
-                  type="button"
-                  onClick={() => onSelectCover("")}
-                  className="am-glass-btn inline-flex h-9 items-center gap-1 rounded-full px-3.5 text-xs font-medium text-[#6E6E73] hover:text-[#1D1D1F] dark:text-[#98989D] dark:hover:text-white"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>清除当前封面</span>
-                </button>
-              </div>
-              <div className="h-32 w-32 overflow-hidden rounded-xl border border-black/10 bg-[#F2F2F7] shadow-md dark:border-white/15 dark:bg-[#2C2C2E]">
-                <img
-                  src={resolveCoverWithFallback(currentCoverUrl)}
-                  alt="当前封面预览"
-                  referrerPolicy="no-referrer"
-                  onError={handleCoverImageError}
-                  className="h-full w-full object-cover"
-                />
-              </div>
-            </>
-          )}
         </div>
       )}
     </div>

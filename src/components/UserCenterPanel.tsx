@@ -43,6 +43,8 @@ import {
 import {
   getEffectiveCardDimensions,
   PAPER_STOCK_OPTIONS,
+  resolveDisplayLabel,
+  resolveDisplayYear,
   type PaperStock,
   type VinylCardData,
 } from "../types/card";
@@ -82,8 +84,8 @@ import { MarkdownRenderer } from "./MarkdownRenderer";
 import { UserAvatarSquare } from "./UserAvatarSquare";
 import { UserTitleBadge } from "./UserTitleBadge";
 import {
-  DEFAULT_COVER_PLACEHOLDER_URL,
   formatBackArtistDisplay,
+  getDefaultCoverPlaceholderUrl,
   handleCoverImageError,
   resolveDisplayCoverUrl,
   VinylCard,
@@ -102,6 +104,7 @@ type UserCenterSection =
 interface UserCenterPanelProps {
   user: UserProfile;
   savedCards: VinylCardData[];
+  userCreations?: VinylCardData[];
   reviewEntries?: CommunityCardEntry[];
   communityLibrary?: CommunityCardEntry[];
   notifications?: SystemNotificationMessage[];
@@ -339,6 +342,7 @@ function formatDateLabel(ts: number): string {
 export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
   user,
   savedCards,
+  userCreations = [],
   reviewEntries = [],
   communityLibrary = [],
   notifications = [],
@@ -429,6 +433,7 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
   const [pwError, setPwError] = useState<string | null>(null);
 
   // Admin Release Update Markdown CMS state
+  const releaseTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [releasesList, setReleasesList] = useState<ReleaseUpdateEntry[]>([]);
   const [releasesLoading, setReleasesLoading] = useState(false);
   const [releaseBusy, setReleaseBusy] = useState(false);
@@ -518,8 +523,8 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
     const version = releaseVersion.trim();
     const title = releaseTitle.trim();
     const summary = releaseSummary.trim();
-    const contentMd = releaseContentMd.trim();
-    if (!version || !title || !contentMd) {
+    const contentMd = releaseContentMd.replace(/\r\n?/g, "\n");
+    if (!version || !title || !contentMd.trim()) {
       onShowNotice("error", "请填写版本号、更新标题与 Markdown 更新内容");
       return;
     }
@@ -646,8 +651,8 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
     }
   };
 
-  const lpCount = savedCards.filter((c) => (c.cardFormat ?? "lp") === "lp").length;
-  const cdCount = savedCards.filter((c) => c.cardFormat === "cd").length;
+  const lpCount = userCreations.filter((c) => (c.cardFormat ?? "lp") === "lp").length;
+  const cdCount = userCreations.filter((c) => c.cardFormat === "cd").length;
 
   const isProfileDirty =
     nicknameDraft !== (user.nickname ?? "") ||
@@ -812,7 +817,7 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                       档案总数
                     </div>
                     <div className="mt-0.5 text-lg font-bold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                      {savedCards.length}
+                      {userCreations.length}
                     </div>
                   </div>
                   <div>
@@ -1399,9 +1404,17 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                                               matchedExisting.card.coverUrl
                                                 ? resolveDisplayCoverUrl(
                                                     matchedExisting.card.coverUrl
-                                                  ) || DEFAULT_COVER_PLACEHOLDER_URL
-                                                : DEFAULT_COVER_PLACEHOLDER_URL
+                                                  ) ||
+                                                  getDefaultCoverPlaceholderUrl(
+                                                    matchedExisting.card.cardFormat
+                                                  )
+                                                : getDefaultCoverPlaceholderUrl(
+                                                    matchedExisting.card.cardFormat
+                                                  )
                                             }
+                                            data-fallback-url={getDefaultCoverPlaceholderUrl(
+                                              matchedExisting.card.cardFormat
+                                            )}
                                             alt={matchedExisting.card.title || "默认唱片封面"}
                                             referrerPolicy="no-referrer"
                                             onError={handleCoverImageError}
@@ -1417,8 +1430,8 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                                               formatBackArtistDisplay(
                                                 matchedExisting.card.personnel
                                               ),
-                                              matchedExisting.card.originalLabel,
-                                              matchedExisting.card.originalYear,
+                                              resolveDisplayLabel(matchedExisting.card),
+                                              resolveDisplayYear(matchedExisting.card),
                                               matchedExisting.authorName,
                                             ]
                                               .filter(Boolean)
@@ -1543,6 +1556,24 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                                             首版 / 再版与档案
                                           </div>
                                           <dl className="mt-1.5 space-y-1 tabular-nums">
+                                            {(detailCard.promoLabel ||
+                                              detailCard.promoYear ||
+                                              detailCard.promoRegion) && (
+                                              <div className="break-words">
+                                                <dt className="inline text-[#6E6E73] dark:text-[#98989D]">
+                                                  見本盤：
+                                                </dt>
+                                                <dd className="inline text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                                  {[
+                                                    detailCard.promoLabel,
+                                                    detailCard.promoYear,
+                                                    detailCard.promoRegion,
+                                                  ]
+                                                    .filter(Boolean)
+                                                    .join(" · ") || "—"}
+                                                </dd>
+                                              </div>
+                                            )}
                                             <div className="break-words">
                                               <dt className="inline text-[#6E6E73] dark:text-[#98989D]">
                                                 首版：
@@ -1641,26 +1672,38 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                                         detailCard.coverArtNote ||
                                         detailCard.coverArtCredit) && (
                                         <div className="min-w-0 py-3.5 space-y-1.5 leading-relaxed">
-                                          {detailCard.awardsAndReviews.length > 0 && (
+                                          {detailCard.awardsAndReviews.some((a) => a.trim()) && (
                                             <div className="break-words">
-                                              <span className="text-[11px] font-semibold text-[#6E6E73] dark:text-[#98989D]">
-                                                奖项评价：
-                                              </span>
-                                              <span className="text-[#1D1D1F] dark:text-[#F5F5F7]">
-                                                {detailCard.awardsAndReviews.join(" / ")}
-                                              </span>
+                                              <div className="mb-1 text-[11px] font-semibold text-[#6E6E73] dark:text-[#98989D]">
+                                                奖项与评价：
+                                              </div>
+                                              <div className="space-y-1 text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                                {detailCard.awardsAndReviews
+                                                  .filter((a) => a.trim())
+                                                  .map((item, idx) => (
+                                                    <p key={idx} className="whitespace-pre-line">
+                                                      {item}
+                                                    </p>
+                                                  ))}
+                                              </div>
                                             </div>
                                           )}
-                                          {detailCard.musicalCharacteristics.length > 0 && (
+                                          {detailCard.musicalCharacteristics.some((p) =>
+                                            p.trim()
+                                          ) && (
                                             <div className="break-words">
-                                              <span className="text-[11px] font-semibold text-[#6E6E73] dark:text-[#98989D]">
-                                                音乐特性：
-                                              </span>
-                                              <span className="text-[#1D1D1F] dark:text-[#F5F5F7]">
-                                                {detailCard.musicalCharacteristics.join(
-                                                  " · "
-                                                )}
-                                              </span>
+                                              <div className="mb-1 text-[11px] font-semibold text-[#6E6E73] dark:text-[#98989D]">
+                                                创作与幕后：
+                                              </div>
+                                              <div className="space-y-1 text-[#1D1D1F] dark:text-[#F5F5F7]">
+                                                {detailCard.musicalCharacteristics
+                                                  .filter((p) => p.trim())
+                                                  .map((para, idx) => (
+                                                    <p key={idx} className="whitespace-pre-line">
+                                                      {para}
+                                                    </p>
+                                                  ))}
+                                              </div>
                                             </div>
                                           )}
                                           {(detailCard.coverArtCredit ||
@@ -1772,9 +1815,17 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                                         detailCard.coverUrl
                                           ? resolveDisplayCoverUrl(
                                               detailCard.coverUrl
-                                            ) || DEFAULT_COVER_PLACEHOLDER_URL
-                                          : DEFAULT_COVER_PLACEHOLDER_URL
+                                            ) ||
+                                            getDefaultCoverPlaceholderUrl(
+                                              detailCard.cardFormat
+                                            )
+                                          : getDefaultCoverPlaceholderUrl(
+                                              detailCard.cardFormat
+                                            )
                                       }
+                                      data-fallback-url={getDefaultCoverPlaceholderUrl(
+                                        detailCard.cardFormat
+                                      )}
                                       alt={detailCard.title || "默认唱片封面"}
                                       referrerPolicy="no-referrer"
                                       onError={handleCoverImageError}
@@ -1790,8 +1841,8 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                                         detailCard.cardFormat === "cd" ? "CD" : "LP",
                                         formatBackArtistDisplay(detailCard.personnel),
                                         detailCard.catalogNumber,
-                                        detailCard.originalLabel,
-                                        detailCard.originalYear,
+                                        resolveDisplayLabel(detailCard),
+                                        resolveDisplayYear(detailCard),
                                       ]
                                         .filter(Boolean)
                                         .join(" · ")}
@@ -2202,7 +2253,8 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                         >
                           <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-black/10 bg-[#F2F2F7] dark:border-white/12 dark:bg-[#2C2C2E]">
                             <img
-                              src={coverSrc || DEFAULT_COVER_PLACEHOLDER_URL}
+                              src={coverSrc || getDefaultCoverPlaceholderUrl(c.cardFormat)}
+                              data-fallback-url={getDefaultCoverPlaceholderUrl(c.cardFormat)}
                               alt={c.title || "默认唱片封面"}
                               referrerPolicy="no-referrer"
                               onError={handleCoverImageError}
@@ -2214,7 +2266,7 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                               {c.title || "未命名专辑"}
                             </div>
                             <div className="mt-0.5 truncate text-[11px] text-[#6E6E73] tabular-nums dark:text-[#98989D]">
-                              {[isCd ? "CD" : "LP", artist, c.originalYear]
+                              {[isCd ? "CD" : "LP", artist, resolveDisplayYear(c)]
                                 .filter(Boolean)
                                 .join(" · ")}
                             </div>
@@ -2348,7 +2400,15 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                               <div className="flex min-w-0 items-start gap-3.5">
                                 <div className="h-14 w-14 shrink-0 overflow-hidden rounded-xl border border-black/10 bg-[#EAE6DC] dark:border-white/12 dark:bg-[#2C2C2E]">
                                   <img
-                                    src={coverSrc || DEFAULT_COVER_PLACEHOLDER_URL}
+                                    src={
+                                      coverSrc ||
+                                      getDefaultCoverPlaceholderUrl(
+                                        entry.card.cardFormat
+                                      )
+                                    }
+                                    data-fallback-url={getDefaultCoverPlaceholderUrl(
+                                      entry.card.cardFormat
+                                    )}
                                     alt={entry.card.title || "默认唱片封面"}
                                     referrerPolicy="no-referrer"
                                     onError={handleCoverImageError}
@@ -2601,23 +2661,46 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
                     <div>
                       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                         <label className="text-xs font-medium text-[#3A3A3C] dark:text-[#D1D1D6]">
-                          更新正文（支持 Markdown：# 标题、- 列表、**加粗**、`代码`、[链接](https://...)）
+                          更新正文（完整 Markdown：H1-H6、嵌套列表、待办、表格、引用、代码块、图片、删除线、链接，原样保留空格与空行）
                         </label>
                         {releaseEditorMode === "edit" && (
                           <div className="flex flex-wrap items-center gap-1">
                             {[
-                              { label: "小节", snippet: "\n## 新增功能\n" },
-                              { label: "列表", snippet: "\n- " },
+                              { label: "标题", snippet: "## 新增功能\n" },
+                              { label: "列表", snippet: "- " },
+                              { label: "待办", snippet: "- [ ] " },
+                              { label: "引用", snippet: "> " },
                               { label: "加粗", snippet: "**重点说明**" },
+                              { label: "斜体", snippet: "*斜体文字*" },
+                              { label: "删除线", snippet: "~~已移除~~" },
                               { label: "代码", snippet: "`示例`" },
+                              { label: "代码块", snippet: "```text\n示例内容\n```\n" },
+                              { label: "表格", snippet: "| 项目 | 说明 |\n| --- | --- |\n| 内容 | 详情 |\n" },
+                              { label: "分割线", snippet: "\n---\n" },
                               { label: "链接", snippet: "[查看详情](https://example.com)" },
+                              { label: "图片", snippet: "![图片说明](https://example.com/image.png)" },
                             ].map((btn) => (
                               <button
                                 key={btn.label}
                                 type="button"
-                                onClick={() =>
-                                  setReleaseContentMd((prev) => `${prev}${btn.snippet}`)
-                                }
+                                onClick={() => {
+                                  const ta = releaseTextareaRef.current;
+                                  if (ta && typeof ta.selectionStart === "number") {
+                                    const start = ta.selectionStart;
+                                    const end = ta.selectionEnd;
+                                    setReleaseContentMd(
+                                      (prev) =>
+                                        `${prev.slice(0, start)}${btn.snippet}${prev.slice(end)}`
+                                    );
+                                    requestAnimationFrame(() => {
+                                      ta.focus();
+                                      const pos = start + btn.snippet.length;
+                                      ta.setSelectionRange(pos, pos);
+                                    });
+                                  } else {
+                                    setReleaseContentMd((prev) => `${prev}${btn.snippet}`);
+                                  }
+                                }}
                                 className="rounded-lg bg-black/[0.05] px-2 py-0.5 text-[11px] font-medium text-[#3A3A3C] transition-colors hover:bg-black/[0.09] dark:bg-white/[0.08] dark:text-[#D1D1D6] dark:hover:bg-white/[0.14]"
                               >
                                 + {btn.label}
@@ -2629,17 +2712,53 @@ export const UserCenterPanel: React.FC<UserCenterPanelProps> = ({
 
                       {releaseEditorMode === "edit" ? (
                         <textarea
-                          rows={10}
+                          ref={releaseTextareaRef}
+                          rows={12}
                           required
+                          spellCheck={false}
+                          style={{ tabSize: 2 }}
                           value={releaseContentMd}
                           onChange={(e) => setReleaseContentMd(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key !== "Tab") return;
+                            e.preventDefault();
+                            const ta = e.currentTarget;
+                            const start = ta.selectionStart;
+                            const end = ta.selectionEnd;
+                            if (e.shiftKey) {
+                              const lineStart = releaseContentMd.lastIndexOf("\n", start - 1) + 1;
+                              const linePrefix = releaseContentMd.slice(lineStart, lineStart + 2);
+                              const removeLen = linePrefix === "  " ? 2 : linePrefix.startsWith("\t") || linePrefix.startsWith(" ") ? 1 : 0;
+                              if (removeLen > 0) {
+                                const next =
+                                  releaseContentMd.slice(0, lineStart) +
+                                  releaseContentMd.slice(lineStart + removeLen);
+                                setReleaseContentMd(next);
+                                requestAnimationFrame(() => {
+                                  ta.setSelectionRange(
+                                    Math.max(lineStart, start - removeLen),
+                                    Math.max(lineStart, end - removeLen)
+                                  );
+                                });
+                              }
+                            } else {
+                              const next =
+                                releaseContentMd.slice(0, start) +
+                                "  " +
+                                releaseContentMd.slice(end);
+                              setReleaseContentMd(next);
+                              requestAnimationFrame(() => {
+                                ta.setSelectionRange(start + 2, start + 2);
+                              });
+                            }
+                          }}
                           placeholder={
-                            "### 本次更新内容\n- **新特性**：描述具体改进细节\n- **问题修复**：修复已知排版或交互问题"
+                            "### 本次更新内容\n- **新特性**：描述具体改进细节\n  - 支持缩进子列表与 Tab 缩进\n- [x] **问题修复**：修复已知排版或交互问题"
                           }
-                          className="am-glass-input vc-db-scrollbar w-full rounded-2xl px-3.5 py-3 font-mono text-xs leading-relaxed"
+                          className="am-glass-input vc-thumb-scrollbar w-full rounded-2xl px-3.5 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap"
                         />
                       ) : (
-                        <div className="vc-db-scrollbar min-h-[220px] max-h-[380px] overflow-y-auto rounded-2xl border border-black/[0.08] bg-white/55 p-4 dark:border-white/[0.1] dark:bg-black/25">
+                        <div className="vc-thumb-scrollbar min-h-[240px] max-h-[420px] overflow-y-auto rounded-2xl border border-black/[0.08] bg-white/55 p-4 dark:border-white/[0.1] dark:bg-black/25">
                           {releaseContentMd.trim() ? (
                             <MarkdownRenderer content={releaseContentMd} />
                           ) : (

@@ -1,5 +1,6 @@
 export const COVER_NO_COMPRESS_MAX_BYTES = 1.5 * 1024 * 1024; // 1.5 MB
 export const COVER_WARN_MIN_BYTES = 3 * 1024 * 1024; // 3 MB
+export const COVER_UPLOAD_MAX_BYTES = 5 * 1024 * 1024; // 5 MB
 export const MORE_ALBUMS_MAX_DIMENSION = 800; // 800 x 800 px
 export const AVATAR_OUTPUT_SIZE = 256; // 256 x 256 px
 
@@ -91,14 +92,20 @@ function validateRasterImageFile(file: File): void {
 /**
  * Album cover tiered compression:
  * - <= 1.5 MB: keep original untouched (no compression, lossless)
- * - > 1.5 MB: automatically compress to <= 1.5 MB
- * - > 3.0 MB: flag warnedOver3Mb = true so UI alerts the user
+ * - > 1.5 MB and <= 5 MB: automatically compress to <= 1.5 MB
+ * - > 3.0 MB and <= 5 MB: flag warnedOver3Mb = true so UI alerts the user
+ * - > 5.0 MB: rejected immediately before reading into memory
  */
 export async function processCoverUploadFile(
   file: File
 ): Promise<ProcessedCoverResult> {
   validateRasterImageFile(file);
   const originalBytes = file.size;
+  if (originalBytes > COVER_UPLOAD_MAX_BYTES) {
+    throw new Error(
+      `图片大小（${formatBytes(originalBytes)}）超过 5 MB 上限，无法上传，请先压缩或改用流媒体链接获取封面`
+    );
+  }
   const warnedOver3Mb = originalBytes > COVER_WARN_MIN_BYTES;
   const rawDataUrl = await readFileAsDataUrl(file);
 

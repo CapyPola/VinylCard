@@ -33,7 +33,11 @@ import type {
   CommunityCardEntry,
   UploadReviewStatus,
 } from "../data/communityCards";
-import { type VinylCardData } from "../types/card";
+import {
+  resolveDisplayLabel,
+  resolveDisplayYear,
+  type VinylCardData,
+} from "../types/card";
 import {
   resolveUserTitleTier,
   type FavoriteCommunityEntry,
@@ -48,8 +52,8 @@ import {
 import { FluidSegmentedControl } from "./FluidSegmentedControl";
 import { UserTitleBadge } from "./UserTitleBadge";
 import {
-  DEFAULT_COVER_PLACEHOLDER_URL,
   formatBackArtistDisplay,
+  getDefaultCoverPlaceholderUrl,
   handleCoverImageError,
   resolveDisplayCoverUrl,
 } from "./VinylCard";
@@ -315,6 +319,10 @@ interface SavedArchivePanelProps {
   onGoCommunity: () => void;
   onLoadPreset: (preset: "adventure" | "blank") => void;
   onExportSingleCard: (card: VinylCardData) => void;
+  onSaveCardToLocal: (
+    card: VinylCardData,
+    options?: { overwriteId?: string }
+  ) => void;
   onExportLibrary: () => void;
   onImportArchiveFile: (file: File, target?: "local" | "creations") => void;
 }
@@ -343,6 +351,7 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
   onGoCommunity,
   onLoadPreset,
   onExportSingleCard,
+  onSaveCardToLocal,
   onExportLibrary,
   onImportArchiveFile,
 }) => {
@@ -369,6 +378,11 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
   const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirmState | null>(
     null
   );
+  const [duplicateConfirm, setDuplicateConfirm] = useState<{
+    card: VinylCardData;
+    kind: "exact" | "same-id";
+    existingId: string;
+  } | null>(null);
 
   const isGuestLockedSection = !currentUser && activeSection !== "local";
 
@@ -480,8 +494,14 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
         formatBackArtistDisplay(c.personnel),
         c.genre,
         c.originalLabel,
+        c.promoLabel,
         c.reissueLabel,
         c.originalYear,
+        c.promoYear,
+        c.reissueYear,
+        c.originalRegion,
+        c.promoRegion,
+        c.reissueRegion,
         c.catalogNumber,
         item.authorName,
       ]
@@ -527,6 +547,62 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [deleteConfirm]);
+
+  useEffect(() => {
+    if (!duplicateConfirm) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDuplicateConfirm(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [duplicateConfirm]);
+
+  const buildCardContentFingerprint = (card: VinylCardData): string => {
+    const raw = card as unknown as Record<string, unknown>;
+    const normalized: Record<string, unknown> = {};
+    Object.keys(raw)
+      .sort()
+      .forEach((key) => {
+        if (key === "id" || key === "updatedAt" || key === "communitySourceId") {
+          return;
+        }
+        normalized[key] = raw[key];
+      });
+    try {
+      return JSON.stringify(normalized);
+    } catch {
+      return `${card.title}|${card.personnel}|${resolveDisplayYear(card)}|${card.catalogNumber}`;
+    }
+  };
+
+  const requestSaveCardToLocal = (targetCard: VinylCardData) => {
+    const targetFp = buildCardContentFingerprint(targetCard);
+    const exactMatch = savedCards.find(
+      (existing) => buildCardContentFingerprint(existing) === targetFp
+    );
+    if (exactMatch) {
+      setDuplicateConfirm({
+        card: targetCard,
+        kind: "exact",
+        existingId: exactMatch.id,
+      });
+      return;
+    }
+
+    const sameIdMatch = targetCard.id
+      ? savedCards.find((existing) => existing.id === targetCard.id)
+      : undefined;
+    if (sameIdMatch) {
+      setDuplicateConfirm({
+        card: targetCard,
+        kind: "same-id",
+        existingId: sameIdMatch.id,
+      });
+      return;
+    }
+
+    onSaveCardToLocal(targetCard);
+  };
 
   const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize));
   const safeCurrentPage = Math.min(currentPage, totalPages);
@@ -859,12 +935,14 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
             </div>
           )}
 
-          {/* 4-Category Navigation (Dropdown on Mobile, Segmented Control on Desktop) */}
+          {/* 4-Category Navigation (Full-width Segmented Control on Mobile & Desktop) */}
           <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
-            <div className="sm:hidden">
-              <AppleGlassSelect<MyCardsSection>
+            <div className="w-full sm:hidden">
+              <FluidSegmentedControl<MyCardsSection>
                 ariaLabel="我的卡片分类导航"
-                size="sm"
+                size="xs"
+                shape="rounded"
+                layout="equal"
                 value={activeSection}
                 onChange={handleSectionChange}
                 options={sectionOptions}
@@ -1258,8 +1336,8 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
                     const artist = formatBackArtistDisplay(c.personnel);
                     const metaParts = [
                       isCd ? "CD" : "LP",
-                      c.originalYear,
-                      c.originalLabel,
+                      resolveDisplayYear(c),
+                      resolveDisplayLabel(c),
                       c.catalogNumber,
                     ].filter(Boolean);
                     const coverSrc = c.coverUrl
@@ -1285,7 +1363,8 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
                       >
                         <div className="relative aspect-square w-full overflow-hidden rounded-xl border border-black/[0.08] bg-[#EAE6DC] dark:border-white/[0.1] dark:bg-[#2C2C2E]">
                           <img
-                            src={coverSrc || DEFAULT_COVER_PLACEHOLDER_URL}
+                            src={coverSrc || getDefaultCoverPlaceholderUrl(c.cardFormat)}
+                            data-fallback-url={getDefaultCoverPlaceholderUrl(c.cardFormat)}
                             alt={c.title || "默认唱片封面"}
                             referrerPolicy="no-referrer"
                             onError={handleCoverImageError}
@@ -1408,17 +1487,19 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
                             </button>
                           )}
 
-                          <button
-                            type="button"
-                            title="导出文字与封面档案文件"
-                            aria-label={`导出 ${c.title || "卡片"}`}
-                            onClick={() => onExportSingleCard(c)}
-                            className={`am-glass-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-full p-0 leading-none ${
-                              compactGridButtons ? "sm:h-7 sm:w-7" : "sm:h-8 sm:w-8"
-                            }`}
-                          >
-                            <Download className="h-3.5 w-3.5 shrink-0" />
-                          </button>
+                          {activeSection !== "local" && (
+                            <button
+                              type="button"
+                              title="下载至「本地档案」"
+                              aria-label={`下载 ${c.title || "卡片"} 至本地档案`}
+                              onClick={() => requestSaveCardToLocal(c)}
+                              className={`am-glass-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-full p-0 leading-none ${
+                                compactGridButtons ? "sm:h-7 sm:w-7" : "sm:h-8 sm:w-8"
+                              }`}
+                            >
+                              <Download className="h-3.5 w-3.5 shrink-0" />
+                            </button>
+                          )}
 
                           {activeSection === "favorites" && item.entryId ? (
                             <button
@@ -1466,8 +1547,8 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
                       isCd ? "CD" : "LP",
                       artist,
                       c.genre,
-                      c.originalLabel,
-                      c.originalYear,
+                      resolveDisplayLabel(c),
+                      resolveDisplayYear(c),
                       c.catalogNumber,
                     ]
                       .filter(Boolean)
@@ -1517,7 +1598,8 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
 
                             <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-black/10 bg-[#F2F2F7] sm:h-14 sm:w-14 dark:border-white/12 dark:bg-[#2C2C2E]">
                               <img
-                                src={coverSrc || DEFAULT_COVER_PLACEHOLDER_URL}
+                                src={coverSrc || getDefaultCoverPlaceholderUrl(c.cardFormat)}
+                                data-fallback-url={getDefaultCoverPlaceholderUrl(c.cardFormat)}
                                 alt={c.title || "默认唱片封面"}
                                 referrerPolicy="no-referrer"
                                 onError={handleCoverImageError}
@@ -1621,15 +1703,17 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
                               </button>
                             )}
 
-                            <button
-                              type="button"
-                              title="导出文字与封面档案文件"
-                              onClick={() => onExportSingleCard(c)}
-                              className="am-glass-btn inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium whitespace-nowrap"
-                            >
-                              <Download className="h-3.5 w-3.5" />
-                              <span>导出</span>
-                            </button>
+                            {activeSection !== "local" && (
+                              <button
+                                type="button"
+                                title="下载至「本地档案」"
+                                onClick={() => requestSaveCardToLocal(c)}
+                                className="am-glass-btn inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium whitespace-nowrap"
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                                <span>下载至本地</span>
+                              </button>
+                            )}
                           </div>
                         </div>
                       </SwipeableArchiveRow>
@@ -1829,6 +1913,121 @@ export const SavedArchivePanel: React.FC<SavedArchivePanelProps> = ({
                           <Trash2 className="h-3.5 w-3.5" />
                           <span>{isFavorites ? "确认取消收藏" : "确认删除"}</span>
                         </button>
+                      </div>
+                    </motion.div>
+                  </div>
+                </React.Fragment>
+              );
+            })()}
+          </AnimatePresence>,
+          document.body
+        )}
+
+      {/* Duplicate Save-to-Local Confirmation Dialog */}
+      {typeof document !== "undefined" &&
+        createPortal(
+          <AnimatePresence>
+            {duplicateConfirm && (() => {
+              const title = duplicateConfirm.card.title || "未命名专辑";
+              const isExact = duplicateConfirm.kind === "exact";
+              const heading = isExact
+                ? `本地档案已存在相同卡片《${title}》`
+                : `本地档案已存在同编号卡片《${title}》`;
+
+              return (
+                <React.Fragment key="archive-duplicate-confirm-portal">
+                  <motion.div
+                    key="archive-duplicate-backdrop"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                    onClick={() => setDuplicateConfirm(null)}
+                    className="fixed inset-0 z-[95] bg-black/24 dark:bg-black/55"
+                  />
+                  <div className="pointer-events-none fixed inset-0 z-[96] flex items-center justify-center p-4 sm:p-6">
+                    <motion.div
+                      key="archive-duplicate-dialog"
+                      initial={{ opacity: 0, scale: 0.96, y: 8 }}
+                      animate={{ opacity: 1, scale: 1, y: 0 }}
+                      exit={{ opacity: 0, scale: 0.96, y: 8 }}
+                      transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                      onClick={(e) => e.stopPropagation()}
+                      role="alertdialog"
+                      aria-modal="true"
+                      aria-label={heading}
+                      style={{
+                        backdropFilter: "blur(60px) saturate(220%)",
+                        WebkitBackdropFilter: "blur(60px) saturate(220%)",
+                      }}
+                      className="am-glass-dropdown backdrop-blur-[60px] backdrop-saturate-[220%] pointer-events-auto w-full max-w-[440px] overflow-hidden rounded-3xl p-6"
+                    >
+                      <div className="flex items-start gap-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#FF9500]/15 text-[#C96B00] dark:bg-[#FF9F0A]/20 dark:text-[#FF9F0A]">
+                          <AlertTriangle className="h-5 w-5" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <h3 className="text-sm font-bold text-[#1D1D1F] dark:text-[#F5F5F7]">
+                            {heading}
+                          </h3>
+                          <p className="mt-1.5 text-xs leading-relaxed text-[#6E6E73] dark:text-[#98989D]">
+                            {isExact
+                              ? "「本地档案」中已有内容完全一致的这张卡片，无需重复保存。如需保留一份独立副本，请点击「仍然保存」。"
+                              : "「本地档案」中已有相同编号但内容不同的卡片。你可以选择覆盖本地版本，或另存为一份新副本。"}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="mt-5 flex flex-wrap items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setDuplicateConfirm(null)}
+                          className="am-glass-btn rounded-full px-4 py-1.5 text-xs font-medium whitespace-nowrap"
+                        >
+                          取消
+                        </button>
+                        {isExact ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const pending = duplicateConfirm;
+                              setDuplicateConfirm(null);
+                              onSaveCardToLocal(pending.card);
+                            }}
+                            className="am-glass-btn-contrast inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold whitespace-nowrap"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>仍然保存</span>
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const pending = duplicateConfirm;
+                                setDuplicateConfirm(null);
+                                onSaveCardToLocal(pending.card);
+                              }}
+                              className="am-glass-btn rounded-full px-4 py-1.5 text-xs font-medium whitespace-nowrap"
+                            >
+                              另存副本
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const pending = duplicateConfirm;
+                                setDuplicateConfirm(null);
+                                onSaveCardToLocal(pending.card, {
+                                  overwriteId: pending.existingId,
+                                });
+                              }}
+                              className="am-glass-btn-contrast inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-xs font-semibold whitespace-nowrap"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                              <span>覆盖本地</span>
+                            </button>
+                          </>
+                        )}
                       </div>
                     </motion.div>
                   </div>

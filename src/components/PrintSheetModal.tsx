@@ -3,15 +3,16 @@ import { AnimatePresence, motion } from "motion/react";
 import {
   Download,
   FileText,
+  FolderOpen,
   Layers,
   Loader2,
   RotateCcw,
   Trash2,
   X,
 } from "lucide-react";
-import { type VinylCardData } from "../types/card";
+import { resolveDisplayYear, type VinylCardData } from "../types/card";
 import {
-  DEFAULT_COVER_PLACEHOLDER_URL,
+  getDefaultCoverPlaceholderUrl,
   handleCoverImageError,
   resolveDisplayCoverUrl,
   VinylCard,
@@ -24,19 +25,24 @@ import {
   type SheetOrientation,
 } from "../utils/sheetLayout";
 import { FluidSegmentedControl } from "./FluidSegmentedControl";
+import {
+  getFolderExportEnvironmentStatus,
+  getSavedExportRootLabel,
+  pickExportRootDirectory,
+} from "../utils/exportFolderSaver";
 
 const EXPORT_WIDTH_OPTIONS: Array<AppleGlassSelectOption<number>> = [
   {
     value: 2480,
-    label: "2480px（300 DPI 印刷级无损）",
+    label: "2480px（300DPI）",
   },
   {
     value: 3000,
-    label: "3000px（超清母版无压缩）",
+    label: "3000px（360DPI）",
   },
   {
     value: 4200,
-    label: "4200px（500 DPI 极清母版）",
+    label: "4200px（500DPI）",
   },
 ];
 
@@ -81,20 +87,119 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
 }) => {
   const [exportingPng, setExportingPng] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [exportRootLabel, setExportRootLabel] = useState("");
+  const folderEnvStatus = useMemo(() => getFolderExportEnvironmentStatus(), []);
+  const folderExportSupported = folderEnvStatus === "supported";
+
+  useEffect(() => {
+    if (!open || !folderExportSupported) return;
+    let active = true;
+    void getSavedExportRootLabel().then((label) => {
+      if (active) setExportRootLabel(label);
+    });
+    return () => {
+      active = false;
+    };
+  }, [open, folderExportSupported]);
+
+  const handlePickExportFolder = async () => {
+    if (folderEnvStatus === "iframe") {
+      onShowNotice(
+        "info",
+        "当前处于嵌入式预览窗口，浏览器禁止直接选择本地文件夹；请在新标签页打开独立页面，或在部署站点（Chrome / Edge）中使用自动归档至 VinylCard/{PNG,PDF,JSON}。"
+      );
+      return;
+    }
+    if (folderEnvStatus === "unsupported") {
+      onShowNotice(
+        "info",
+        "当前浏览器不支持自动创建本地文件夹，导出时将自动走普通下载（推荐使用桌面版 Chrome / Edge）。"
+      );
+      return;
+    }
+    const result = await pickExportRootDirectory();
+    if (result.ok) {
+      setExportRootLabel(result.pathLabel);
+      onShowNotice(
+        "success",
+        `已绑定导出目录：${result.pathLabel}（自动归档至 PNG / PDF / JSON 子文件夹）`
+      );
+    } else if (!result.cancelled && result.error) {
+      onShowNotice("error", result.error);
+    }
+  };
   const [draggingPoolCardId, setDraggingPoolCardId] = useState<string | null>(null);
   const [draggingSlotUid, setDraggingSlotUid] = useState<string | null>(null);
   const [dragOverSheet, setDragOverSheet] = useState(false);
   const [dragOverSlotUid, setDragOverSlotUid] = useState<string | null>(null);
   const [isDraggingOutsidePaper, setIsDraggingOutsidePaper] = useState(false);
   const sheetViewportRef = useRef<HTMLDivElement | null>(null);
+  const paperOuterRef = useRef<HTMLDivElement | null>(null);
   const [sheetViewportWidth, setSheetViewportWidth] = useState<number>(0);
+  const [touchGhost, setTouchGhost] = useState<{
+    x: number;
+    y: number;
+    uid: string;
+    title: string;
+    outside: boolean;
+  } | null>(null);
+  const touchDragRef = useRef<{
+    uid: string;
+    title: string;
+    timer: number | null;
+    startX: number;
+    startY: number;
+    active: boolean;
+    currentOverUid: string | null;
+    outside: boolean;
+  } | null>(null);
+
+  const cleanupTouchDrag = () => {
+    const cur = touchDragRef.current;
+    if (cur?.timer !== null && cur?.timer !== undefined) {
+      window.clearTimeout(cur.timer);
+    }
+    touchDragRef.current = null;
+    setTouchGhost(null);
+    setDraggingSlotUid(null);
+    setDragOverSlotUid(null);
+    setIsDraggingOutsidePaper(false);
+  };
+
+  useEffect(() => {
+    if (!open) {
+      cleanupTouchDrag();
+    }
+    return () => {
+      const cur = touchDragRef.current;
+      if (cur?.timer !== null && cur?.timer !== undefined) {
+        window.clearTimeout(cur.timer);
+      }
+      touchDragRef.current = null;
+    };
+  }, [open]);
+
+  // Prevent iOS Safari / Android Chrome page scrolling while actively dragging a card by touch
+  const isTouchDragging = touchGhost !== null;
+  useEffect(() => {
+    if (!isTouchDragging) return;
+    const preventScroll = (e: TouchEvent) => {
+      if (touchDragRef.current?.active) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("touchmove", preventScroll, { passive: false });
+    return () => {
+      window.removeEventListener("touchmove", preventScroll);
+    };
+  }, [isTouchDragging]);
 
   useEffect(() => {
     if (!open) return;
     const el = sheetViewportRef.current;
     if (!el) return;
     const updateWidth = () => {
-      const next = el.getBoundingClientRect().width;
+      const next = el.clientWidth;
       if (next > 0) setSheetViewportWidth(next);
     };
     updateWidth();
@@ -157,13 +262,17 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
   const marginYCm = (packResult.marginYMm / 10).toFixed(2);
   const rawSheetWidthPx = packResult.sheetWidthMm * SHEET_PX_PER_MM;
   const rawSheetHeightPx = packResult.sheetHeightMm * SHEET_PX_PER_MM;
-  const previewHorizontalPad =
-    sheetViewportWidth > 0 && sheetViewportWidth < 560 ? 24 : 48;
+  const isCompactMobileSheet = sheetViewportWidth > 0 && sheetViewportWidth < 600;
+  const previewHorizontalPad = isCompactMobileSheet ? 0 : 56;
   const sheetPreviewScale =
     sheetViewportWidth > 0
       ? Math.min(
           1,
-          Math.max(0.32, (sheetViewportWidth - previewHorizontalPad) / rawSheetWidthPx)
+          Math.max(
+            0.24,
+            (sheetViewportWidth - previewHorizontalPad - (isCompactMobileSheet ? 2 : 0)) /
+              rawSheetWidthPx
+          )
         )
       : 1;
 
@@ -306,6 +415,10 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
     setExportingPng(true);
     try {
       await onExportPng();
+      if (folderExportSupported) {
+        const label = await getSavedExportRootLabel();
+        setExportRootLabel(label);
+      }
     } finally {
       setExportingPng(false);
     }
@@ -316,6 +429,10 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
     setExportingPdf(true);
     try {
       await onExportPdf();
+      if (folderExportSupported) {
+        const label = await getSavedExportRootLabel();
+        setExportRootLabel(label);
+      }
     } finally {
       setExportingPdf(false);
     }
@@ -352,7 +469,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
             setDragOverSlotUid(null);
             setIsDraggingOutsidePaper(false);
           }}
-          className="no-print fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4"
+          className="no-print fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4"
         >
           <motion.div
             key="print-sheet-backdrop"
@@ -395,10 +512,10 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
             }}
             transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
             style={{ willChange: "opacity, transform" }}
-            className="am-glass-modal relative z-10 flex max-h-[94dvh] w-full max-w-5xl flex-col overflow-hidden rounded-[22px] sm:max-h-[92vh] sm:rounded-[26px]"
+            className="am-glass-modal relative z-10 flex h-[100dvh] max-h-[100dvh] w-full max-w-5xl flex-col overflow-hidden rounded-none max-sm:!border-0 max-sm:!shadow-none sm:h-auto sm:max-h-[92vh] sm:rounded-[26px]"
           >
             {/* Header */}
-            <div className="flex items-center justify-between gap-3 border-b border-black/[0.07] bg-white/40 px-4 py-3 backdrop-blur-[12px] sm:px-6 sm:py-4 dark:border-white/[0.08] dark:bg-white/[0.03]">
+            <div className="flex items-center justify-between gap-3 border-b border-black/[0.07] bg-white/40 px-4 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-3 backdrop-blur-[12px] sm:px-6 sm:py-4 dark:border-white/[0.08] dark:bg-white/[0.03]">
               <div className="min-w-0">
                 <h2
                   style={{ fontFamily: "var(--font-display)" }}
@@ -432,25 +549,24 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
               <div className="am-glass-card space-y-3.5 rounded-2xl p-3 sm:p-4">
                 {/* Row 1: Orientation & Quick Actions */}
                 <div className="flex flex-col gap-2.5 border-b border-black/[0.06] pb-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 dark:border-white/[0.08]">
-                  <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5">
+                  <div className="flex w-full min-w-0 flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5">
                     <span className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
                       排版方向
                     </span>
-                    <div className="no-scrollbar max-w-full overflow-x-auto pb-0.5">
-                      <div className="inline-flex min-w-max items-center">
-                        <FluidSegmentedControl<SheetOrientation>
-                          ariaLabel="排版方向"
-                          shape="rounded"
-                          layout="auto"
-                          size="sm"
-                          value={orientation}
-                          onChange={(nextOri) => handleSwitchOrientation(nextOri)}
-                          options={[
-                            { value: "portrait", label: "竖向排版 (21×29.7cm)" },
-                            { value: "landscape", label: "横向排版 (29.7×21cm)" },
-                          ]}
-                        />
-                      </div>
+                    <div className="w-full sm:w-auto">
+                      <FluidSegmentedControl<SheetOrientation>
+                        ariaLabel="排版方向"
+                        shape="rounded"
+                        layout="auto"
+                        expandOnMobile
+                        size="sm"
+                        value={orientation}
+                        onChange={(nextOri) => handleSwitchOrientation(nextOri)}
+                        options={[
+                          { value: "portrait", label: "竖向排版 (21×29.7cm)" },
+                          { value: "landscape", label: "横向排版 (29.7×21cm)" },
+                        ]}
+                      />
                     </div>
                   </div>
 
@@ -489,7 +605,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                       纸面暂无卡片，请点击或拖拽下方卡片库中的卡片放入 A4 纸面
                     </div>
                   ) : (
-                    <div className="flex flex-wrap gap-2">
+                    <div className="vc-thumb-scrollbar grid max-h-[148px] grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
                       {packResult.placements.map((placed, idx) => {
                         const thumbUrl = resolveDisplayCoverUrl(placed.card.coverUrl);
                         const wCm = (placed.rawWidthMm / 10).toFixed(1);
@@ -497,33 +613,34 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                         return (
                           <div
                             key={placed.uid}
-                            className="flex max-w-full items-center gap-2 rounded-xl border border-black/[0.08] bg-white/55 px-2 py-1.5 sm:px-2.5 dark:border-white/[0.1] dark:bg-white/[0.06]"
+                            className="flex h-[54px] w-full min-w-0 items-center gap-2 rounded-xl border border-black/[0.08] bg-white/55 px-2.5 dark:border-white/[0.1] dark:bg-white/[0.06]"
                           >
-                            <span className="font-mono text-[10.5px] font-bold text-[#6E6E73] tabular-nums dark:text-[#98989D]">
+                            <span className="shrink-0 font-mono text-[10.5px] font-bold text-[#6E6E73] tabular-nums dark:text-[#98989D]">
                               #{idx + 1}
                             </span>
-                            <div className="h-7 w-7 shrink-0 overflow-hidden rounded-[5px] border border-black/[0.08] bg-[#E8E8ED] dark:border-white/[0.12] dark:bg-[#2C2C2E]">
+                            <div className="h-8 w-8 shrink-0 overflow-hidden rounded-[6px] border border-black/[0.08] bg-[#E8E8ED] dark:border-white/[0.12] dark:bg-[#2C2C2E]">
                               <img
-                                src={thumbUrl || DEFAULT_COVER_PLACEHOLDER_URL}
+                                src={thumbUrl || getDefaultCoverPlaceholderUrl(placed.card.cardFormat)}
+                                data-fallback-url={getDefaultCoverPlaceholderUrl(placed.card.cardFormat)}
                                 alt={placed.card.title || "默认唱片封面"}
                                 draggable={false}
                                 onError={handleCoverImageError}
                                 className="h-full w-full object-cover select-none"
                               />
                             </div>
-                            <div className="min-w-0 flex-1 sm:max-w-[116px] sm:flex-none">
+                            <div className="min-w-0 flex-1">
                               <div className="truncate text-[11.5px] font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
                                 {placed.card.title || "未命名专辑"}
                               </div>
-                              <div className="flex items-center gap-1 text-[10px] text-[#6E6E73] tabular-nums dark:text-[#98989D]">
-                                <span className="font-semibold uppercase">
+                              <div className="mt-0.5 flex items-center gap-1 overflow-hidden text-[10px] whitespace-nowrap text-[#6E6E73] tabular-nums dark:text-[#98989D]">
+                                <span className="shrink-0 font-semibold uppercase">
                                   {placed.isCd ? "CD" : "LP"}
                                 </span>
-                                <span>
+                                <span className="truncate">
                                   {wCm}×{hCm}cm
                                 </span>
                                 {placed.rotated && (
-                                  <span className="rounded bg-black/[0.06] px-1 text-[9px] dark:bg-white/[0.12]">
+                                  <span className="shrink-0 rounded bg-black/[0.06] px-1 text-[9px] dark:bg-white/[0.12]">
                                     横置
                                   </span>
                                 )}
@@ -534,7 +651,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                               type="button"
                               onClick={() => handleToggleSlotPurchaseInfo(placed.uid)}
                               title="单独切换该卡片是否包含背面购买信息"
-                              className={`ml-0.5 rounded-full px-2.5 py-1 text-[10.5px] transition-colors whitespace-nowrap ${
+                              className={`shrink-0 rounded-full px-2 py-1 text-[10px] transition-colors whitespace-nowrap ${
                                 placed.includePurchaseInfo
                                   ? "am-glass-btn-contrast font-semibold"
                                   : "am-glass-btn font-medium text-[#6E6E73] dark:text-[#98989D]"
@@ -547,7 +664,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                               type="button"
                               aria-label={`移除第 ${idx + 1} 张卡片`}
                               onClick={() => handleRemoveSlot(placed.uid)}
-                              className="rounded-full p-1 text-[#86868B] transition-colors hover:bg-black/[0.06] hover:text-[#1D1D1F] dark:hover:bg-white/[0.12] dark:hover:text-white"
+                              className="shrink-0 rounded-full p-1 text-[#86868B] transition-colors hover:bg-black/[0.06] hover:text-[#1D1D1F] dark:hover:bg-white/[0.12] dark:hover:text-white"
                             >
                               <X className="h-3.5 w-3.5" />
                             </button>
@@ -562,7 +679,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                 <div className="border-t border-black/[0.06] pt-3 dark:border-white/[0.08]">
                   <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
-                      可选卡片库（点击或拖拽卡片至下方 A4 纸面即可放入）
+                      可选卡片库（共 {cardPool.length} 张 · 点击或拖拽卡片至下方 A4 纸面即可放入）
                     </span>
                     <span className="text-[11px] text-[#6E6E73] dark:text-[#98989D]">
                       支持多张不同尺寸混排 · 将纸上卡片拖出纸外可移除
@@ -574,7 +691,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                       我的卡片暂无可排项目，请先在左侧点击「保存卡片」添加至我的卡片
                     </div>
                   ) : (
-                    <div className="no-scrollbar grid max-h-[196px] grid-cols-2 gap-2 overflow-y-auto pb-0.5 sm:flex sm:max-h-none sm:overflow-x-auto sm:overflow-y-visible sm:pb-1">
+                    <div className="vc-thumb-scrollbar grid max-h-[192px] grid-cols-1 gap-2 overflow-y-auto pr-1 pb-0.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
                       {cardPool.map((item) => {
                       const placedCount = countByCardId.get(item.id) ?? 0;
                       const thumbUrl = resolveDisplayCoverUrl(item.coverUrl);
@@ -593,37 +710,38 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                             setDragOverSheet(false);
                           }}
                           onClick={() => tryAddCardToSheet(item)}
-                          className={`flex w-full min-w-0 cursor-grab items-center gap-2 rounded-[10px] border px-2 py-2 text-left transition-all active:cursor-grabbing sm:w-auto sm:shrink-0 sm:gap-2.5 sm:px-2.5 ${
+                          className={`flex h-[56px] w-full min-w-0 cursor-grab items-center gap-2.5 rounded-[10px] border px-2.5 text-left transition-all active:cursor-grabbing ${
                             placedCount > 0
                               ? "border-[#1D1D1F]/40 bg-black/[0.05] dark:border-white/45 dark:bg-white/[0.12]"
                               : "border-black/[0.07] bg-white/55 hover:bg-white/80 dark:border-white/[0.09] dark:bg-white/[0.05] dark:hover:bg-white/[0.1]"
                           }`}
                         >
-                          <div className="h-8 w-8 shrink-0 overflow-hidden rounded-[6px] border border-black/[0.08] bg-[#E8E8ED] sm:h-9 sm:w-9 dark:border-white/[0.12] dark:bg-[#2C2C2E]">
+                          <div className="h-9 w-9 shrink-0 overflow-hidden rounded-[6px] border border-black/[0.08] bg-[#E8E8ED] dark:border-white/[0.12] dark:bg-[#2C2C2E]">
                             <img
-                              src={thumbUrl || DEFAULT_COVER_PLACEHOLDER_URL}
+                              src={thumbUrl || getDefaultCoverPlaceholderUrl(item.cardFormat)}
+                              data-fallback-url={getDefaultCoverPlaceholderUrl(item.cardFormat)}
                               alt={item.title || "默认唱片封面"}
                               draggable={false}
                               onError={handleCoverImageError}
                               className="h-full w-full object-cover select-none"
                             />
                           </div>
-                          <div className="min-w-0 flex-1 sm:max-w-[150px] sm:flex-none">
+                          <div className="min-w-0 flex-1">
                             <div className="truncate text-xs font-semibold text-[#1D1D1F] dark:text-[#F5F5F7]">
                               {item.title || "未命名专辑"}
                             </div>
-                            <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-[#6E6E73] tabular-nums dark:text-[#98989D]">
-                              <span className="rounded-[4px] bg-black/[0.06] px-1 py-0.2 text-[8.5px] font-bold uppercase dark:bg-white/[0.12]">
+                            <div className="mt-0.5 flex items-center gap-1 overflow-hidden text-[10px] whitespace-nowrap text-[#6E6E73] tabular-nums dark:text-[#98989D]">
+                              <span className="shrink-0 rounded-[4px] bg-black/[0.06] px-1 py-0.2 text-[8.5px] font-bold uppercase dark:bg-white/[0.12]">
                                 {item.cardFormat === "cd" ? "CD" : "LP"}
                               </span>
-                              <span>{item.originalYear || "年份未知"}</span>
+                              <span className="truncate">{resolveDisplayYear(item) || "年份未知"}</span>
                               {item.id === card.id && (
-                                <span className="rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[9px] text-[#1D1D1F] dark:bg-white/[0.12] dark:text-[#F5F5F7]">
+                                <span className="shrink-0 rounded-full bg-black/[0.06] px-1.5 py-0.5 text-[9px] text-[#1D1D1F] dark:bg-white/[0.12] dark:text-[#F5F5F7]">
                                   当前
                                 </span>
                               )}
                               {placedCount > 0 && (
-                                <span className="rounded-full bg-[#1D1D1F] px-1.5 py-0.5 text-[9px] font-medium text-white tabular-nums dark:bg-white dark:text-[#1D1D1F]">
+                                <span className="shrink-0 rounded-full bg-[#1D1D1F] px-1.5 py-0.5 text-[9px] font-medium text-white tabular-nums dark:bg-white dark:text-[#1D1D1F]">
                                   ×{placedCount}
                                 </span>
                               )}
@@ -638,7 +756,7 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
               </div>
 
               {/* Live A4 Sheet Preview with Drop-to-Add, Drag-to-Reorder & Drag-Out-to-Remove */}
-              <div className="relative rounded-2xl border border-black/[0.07] bg-[#E5E5EA]/65 backdrop-blur-[12px] dark:border-white/[0.08] dark:bg-black/30">
+              <div className="relative overflow-visible rounded-none border-0 bg-transparent sm:overflow-hidden sm:rounded-2xl sm:border sm:border-black/[0.07] sm:bg-[#E5E5EA]/70 sm:dark:border-white/[0.08] sm:dark:bg-black/30">
                 {draggingSlotUid && isDraggingOutsidePaper && (
                   <div className="pointer-events-none absolute inset-x-0 top-3 z-30 flex justify-center">
                     <div className="am-glass-dropdown rounded-full px-3.5 py-1 text-[11px] font-semibold text-[#D70015] dark:text-[#FF453A]">
@@ -646,12 +764,22 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                     </div>
                   </div>
                 )}
+                {packResult.placements.length > 0 && (
+                  <p className="mb-2 text-center text-[11px] text-[#6E6E73] sm:hidden dark:text-[#98989D]">
+                    长按卡片可拖动排序，拖出纸外松手即可移除
+                  </p>
+                )}
                 <div
                   ref={sheetViewportRef}
-                  className="no-scrollbar flex justify-center overflow-hidden p-3 sm:overflow-auto sm:p-6"
+                  className="no-scrollbar flex justify-center overflow-visible p-0 sm:overflow-auto sm:rounded-2xl sm:p-7"
                 >
                   <div
-                    className="relative shrink-0 shadow-[0_18px_46px_rgba(0,0,0,0.16)]"
+                    ref={paperOuterRef}
+                    className={`relative box-content shrink-0 overflow-hidden rounded-2xl border bg-white shadow-[0_8px_24px_rgba(0,0,0,0.12)] transition-[border-color,box-shadow] sm:rounded-none sm:border-0 sm:ring-1 ${
+                      draggingSlotUid && isDraggingOutsidePaper
+                        ? "border-[#FF3B30]/80 ring-2 ring-[#FF3B30]/60 dark:border-[#FF453A]/80 dark:ring-[#FF453A]/60"
+                        : "border-black/[0.1] sm:ring-black/[0.05] dark:border-white/[0.14] dark:sm:ring-white/[0.08]"
+                    }`}
                     style={{
                       width: `${rawSheetWidthPx * sheetPreviewScale}px`,
                       height: `${rawSheetHeightPx * sheetPreviewScale}px`,
@@ -745,7 +873,123 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                         return (
                           <div
                             key={placed.uid}
+                            data-sheet-slot-uid={placed.uid}
                             draggable
+                            onContextMenu={(e) => {
+                              if (touchDragRef.current) e.preventDefault();
+                            }}
+                            onTouchStart={(e) => {
+                              if (e.touches.length !== 1) return;
+                              const touch = e.touches[0];
+                              const title = placed.card.title || "未命名专辑";
+                              if (touchDragRef.current?.timer) {
+                                window.clearTimeout(touchDragRef.current.timer);
+                              }
+                              const dragState = {
+                                uid: placed.uid,
+                                title,
+                                timer: null as number | null,
+                                startX: touch.clientX,
+                                startY: touch.clientY,
+                                active: false,
+                                currentOverUid: null as string | null,
+                                outside: false,
+                              };
+                              touchDragRef.current = dragState;
+                              dragState.timer = window.setTimeout(() => {
+                                if (touchDragRef.current !== dragState) return;
+                                dragState.active = true;
+                                dragState.timer = null;
+                                setDraggingSlotUid(placed.uid);
+                                setIsDraggingOutsidePaper(false);
+                                setTouchGhost({
+                                  x: touch.clientX,
+                                  y: touch.clientY,
+                                  uid: placed.uid,
+                                  title,
+                                  outside: false,
+                                });
+                                if (typeof navigator !== "undefined" && navigator.vibrate) {
+                                  try {
+                                    navigator.vibrate(12);
+                                  } catch {
+                                    // ignore unsupported vibrate errors
+                                  }
+                                }
+                              }, 160);
+                            }}
+                            onTouchMove={(e) => {
+                              const dragState = touchDragRef.current;
+                              if (!dragState || dragState.uid !== placed.uid) return;
+                              const touch = e.touches[0];
+                              if (!touch) return;
+                              if (!dragState.active) {
+                                const dx = touch.clientX - dragState.startX;
+                                const dy = touch.clientY - dragState.startY;
+                                if (Math.hypot(dx, dy) > 8) {
+                                  if (dragState.timer !== null) {
+                                    window.clearTimeout(dragState.timer);
+                                    dragState.timer = null;
+                                  }
+                                  touchDragRef.current = null;
+                                }
+                                return;
+                              }
+                              const paperRect = paperOuterRef.current?.getBoundingClientRect();
+                              const isOutside = paperRect
+                                ? touch.clientX < paperRect.left - 8 ||
+                                  touch.clientX > paperRect.right + 8 ||
+                                  touch.clientY < paperRect.top - 8 ||
+                                  touch.clientY > paperRect.bottom + 8
+                                : false;
+                              dragState.outside = isOutside;
+                              setIsDraggingOutsidePaper(isOutside);
+
+                              let overUid: string | null = null;
+                              if (!isOutside && canReorder) {
+                                const el = document.elementFromPoint(
+                                  touch.clientX,
+                                  touch.clientY
+                                ) as HTMLElement | null;
+                                const slotEl = el?.closest("[data-sheet-slot-uid]") as HTMLElement | null;
+                                const candidate = slotEl?.dataset?.sheetSlotUid ?? null;
+                                if (candidate && candidate !== placed.uid) {
+                                  overUid = candidate;
+                                }
+                              }
+                              dragState.currentOverUid = overUid;
+                              setDragOverSlotUid(overUid);
+                              setTouchGhost({
+                                x: touch.clientX,
+                                y: touch.clientY,
+                                uid: placed.uid,
+                                title: dragState.title,
+                                outside: isOutside,
+                              });
+                            }}
+                            onTouchEnd={() => {
+                              const dragState = touchDragRef.current;
+                              if (!dragState || dragState.uid !== placed.uid) return;
+                              if (dragState.timer !== null) {
+                                window.clearTimeout(dragState.timer);
+                              }
+                              const wasActive = dragState.active;
+                              const shouldRemove = wasActive && dragState.outside;
+                              const targetUid = wasActive ? dragState.currentOverUid : null;
+                              const cardTitle = dragState.title;
+                              cleanupTouchDrag();
+                              if (shouldRemove) {
+                                handleRemoveSlot(placed.uid);
+                                onShowNotice("info", `已将《${cardTitle}》移出排版`);
+                              } else if (targetUid && canReorder) {
+                                handleReorderSlots(placed.uid, targetUid);
+                              }
+                            }}
+                            onTouchCancel={() => {
+                              if (touchDragRef.current?.uid === placed.uid) {
+                                cleanupTouchDrag();
+                              }
+                            }}
                             onDragStart={(e) => {
                               setDraggingSlotUid(placed.uid);
                               setIsDraggingOutsidePaper(false);
@@ -792,8 +1036,9 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
                               top: `${placed.yMm * SHEET_PX_PER_MM}px`,
                               width: `${boxW}px`,
                               height: `${boxH}px`,
+                              WebkitTouchCallout: "none",
                             }}
-                            className={`group cursor-grab active:cursor-grabbing transition-opacity ${
+                            className={`group cursor-grab select-none active:cursor-grabbing transition-opacity ${
                               isBeingDragged ? "opacity-45" : "opacity-100"
                             } ${
                               isDragTarget
@@ -832,85 +1077,146 @@ export const PrintSheetModal: React.FC<PrintSheetModalProps> = ({
             </div>
 
             {/* Footer Actions */}
-            <div className="flex flex-col gap-3 border-t border-black/[0.07] bg-white/45 px-4 py-3 backdrop-blur-[12px] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6 sm:py-4 dark:border-white/[0.08] dark:bg-white/[0.04]">
-              <div className="flex flex-col gap-2.5 text-xs text-[#6E6E73] sm:flex-row sm:flex-wrap sm:items-center sm:gap-3 dark:text-[#98989D]">
-                <div className="flex items-center gap-2">
-                  <span className="shrink-0 whitespace-nowrap font-medium">PNG 清晰度</span>
+            <div className="flex flex-col gap-2.5 border-t border-black/[0.07] bg-white/45 px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-[12px] sm:px-6 sm:py-3.5 lg:flex-row lg:flex-nowrap lg:items-center lg:justify-between lg:gap-3 dark:border-white/[0.08] dark:bg-white/[0.04]">
+              <div className="flex flex-col gap-2.5 text-xs text-[#6E6E73] lg:flex-row lg:flex-nowrap lg:items-center lg:gap-3 dark:text-[#98989D]">
+                <div className="flex min-w-0 items-center gap-2 lg:shrink-0">
+                  <span
+                    aria-label="图片清晰度"
+                    className="flex w-[5em] shrink-0 justify-between font-medium whitespace-nowrap"
+                  >
+                    <span>图</span>
+                    <span>片</span>
+                    <span>清</span>
+                    <span>晰</span>
+                    <span>度</span>
+                  </span>
                   <AppleGlassSelect
-                    ariaLabel="无损 PNG 分辨率"
-                    size="sm"
+                    ariaLabel="图片清晰度"
+                    size="md"
+                    shape="rounded"
+                    compactText
+                    triggerVariant="transparent"
                     menuPlacement="top"
                     value={exportWidth}
                     options={EXPORT_WIDTH_OPTIONS}
                     onChange={(nextWidth) => onExportWidthChange(nextWidth)}
-                    className="min-w-0 flex-1 sm:w-[215px] sm:flex-none"
+                    className="min-w-0 flex-1 lg:w-[164px] lg:flex-none"
                   />
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <span className="shrink-0 whitespace-nowrap font-medium">图片边框</span>
-                  <div className="no-scrollbar min-w-0 flex-1 overflow-x-auto pb-0.5 sm:flex-none">
-                    <div className="inline-flex min-w-max items-center">
-                      <FluidSegmentedControl<"a4" | "borderless">
-                        ariaLabel="图片边框"
-                        shape="rounded"
-                        layout="auto"
-                        size="sm"
-                        value={pngWithA4Border ? "a4" : "borderless"}
-                        onChange={(mode) => onPngWithA4BorderChange(mode === "a4")}
-                        options={[
-                          {
-                            value: "a4",
-                            label: "带 A4 纸边框",
-                            title: "以当前 A4 排版合成导出为一张图片",
-                          },
-                          {
-                            value: "borderless",
-                            label: "无白边独立图",
-                            title: "去掉 A4 白边，按卡片实际尺寸逐张独立导出",
-                          },
-                        ]}
-                      />
-                    </div>
+                <div className="flex min-w-0 items-center gap-2 lg:shrink-0">
+                  <span
+                    aria-label="图片边框"
+                    className="flex w-[5em] shrink-0 justify-between font-medium whitespace-nowrap"
+                  >
+                    <span>图</span>
+                    <span>片</span>
+                    <span>边</span>
+                    <span>框</span>
+                  </span>
+                  <div className="min-w-0 flex-1 lg:w-[216px] lg:flex-none">
+                    <FluidSegmentedControl<"a4" | "borderless">
+                      ariaLabel="图片边框"
+                      shape="rounded"
+                      layout="equal"
+                      size="md"
+                      value={pngWithA4Border ? "a4" : "borderless"}
+                      onChange={(mode) => onPngWithA4BorderChange(mode === "a4")}
+                      options={[
+                        {
+                          value: "a4",
+                          label: "带 A4 纸边框",
+                          title: "以当前 A4 排版合成导出为一张图片",
+                        },
+                        {
+                          value: "borderless",
+                          label: "无白边独立图",
+                          title: "去掉 A4 白边，按卡片实际尺寸逐张独立导出",
+                        },
+                      ]}
+                    />
                   </div>
                 </div>
               </div>
 
-              <div className="grid w-full grid-cols-2 items-center gap-2 sm:flex sm:w-auto sm:gap-2.5">
-                <button
-                  type="button"
-                  disabled={
-                    exportingPng || exportingPdf || packResult.placements.length === 0
-                  }
-                  onClick={handlePngClick}
-                  className="am-glass-btn inline-flex h-9 items-center justify-center gap-1.5 rounded-full px-4 text-xs font-medium disabled:opacity-50 whitespace-nowrap"
-                >
-                  {exportingPng ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Download className="h-3.5 w-3.5 text-[#6E6E73] dark:text-[#98989D]" />
-                  )}
-                  <span>导出为PNG</span>
-                </button>
+              <div className="flex flex-col gap-2.5 lg:flex-row lg:flex-nowrap lg:items-center lg:gap-2">
+                {folderEnvStatus !== "unsupported" && (
+                  <button
+                    type="button"
+                    onClick={() => void handlePickExportFolder()}
+                    title={
+                      folderEnvStatus === "supported"
+                        ? exportRootLabel
+                          ? `当前导出目录：${exportRootLabel}（点击更改）`
+                          : "选择导出磁盘目录，自动创建并归档至 VinylCard/PNG、PDF、JSON"
+                        : "当前为嵌套预览窗口，打开独立网页（Chrome / Edge）后可绑定本地目录"
+                    }
+                    className="am-glass-btn inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-medium whitespace-nowrap lg:w-auto lg:max-w-[140px]"
+                  >
+                    <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#6E6E73] dark:text-[#98989D]" />
+                    <span className="truncate">
+                      {folderEnvStatus === "supported"
+                        ? exportRootLabel || "导出目录"
+                        : "导出目录"}
+                    </span>
+                  </button>
+                )}
 
-                <button
-                  type="button"
-                  disabled={
-                    exportingPng || exportingPdf || packResult.placements.length === 0
-                  }
-                  onClick={handlePdfClick}
-                  className="am-glass-btn-primary inline-flex h-9 items-center justify-center gap-1.5 rounded-full px-4 text-xs font-semibold disabled:opacity-50 whitespace-nowrap"
-                >
-                  {exportingPdf ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <FileText className="h-3.5 w-3.5" />
-                  )}
-                  <span>导出为PDF</span>
-                </button>
+                <div className="grid w-full grid-cols-2 items-center gap-2 lg:flex lg:w-auto lg:flex-nowrap lg:gap-2">
+                  <button
+                    type="button"
+                    disabled={
+                      exportingPng || exportingPdf || packResult.placements.length === 0
+                    }
+                    onClick={handlePngClick}
+                    className="am-glass-btn inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-medium disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {exportingPng ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5 text-[#6E6E73] dark:text-[#98989D]" />
+                    )}
+                    <span>导出为PNG</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={
+                      exportingPng || exportingPdf || packResult.placements.length === 0
+                    }
+                    onClick={handlePdfClick}
+                    className="am-glass-btn-primary inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold disabled:opacity-50 whitespace-nowrap"
+                  >
+                    {exportingPdf ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <FileText className="h-3.5 w-3.5" />
+                    )}
+                    <span>导出为PDF</span>
+                  </button>
+                </div>
               </div>
             </div>
           </motion.div>
+          {touchGhost && (
+            <div
+              aria-hidden="true"
+              style={{
+                left: `${touchGhost.x}px`,
+                top: `${touchGhost.y - 46}px`,
+                transform: "translate(-50%, -50%)",
+              }}
+              className={`pointer-events-none fixed z-[160] max-w-[78vw] truncate rounded-full px-3.5 py-1.5 text-xs font-semibold shadow-xl backdrop-blur-xl transition-colors ${
+                touchGhost.outside
+                  ? "bg-[#FF3B30]/92 text-white dark:bg-[#FF453A]/92"
+                  : "bg-[#1D1D1F]/88 text-white dark:bg-[#F5F5F7]/92 dark:text-[#1D1D1F]"
+              }`}
+            >
+              {touchGhost.outside
+                ? `松手移出《${touchGhost.title}》`
+                : `拖动《${touchGhost.title}》`}
+            </div>
+          )}
         </motion.div>
       )}
     </AnimatePresence>

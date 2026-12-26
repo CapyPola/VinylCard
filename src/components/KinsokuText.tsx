@@ -13,6 +13,8 @@ export interface KinsokuTextProps {
   fontSizePx: number;
   lineHeightPx: number;
   fontWeight?: number;
+  fontStyle?: "normal" | "italic";
+  underline?: boolean;
   letterSpacingEm?: number;
   tabularNums?: boolean;
   whiteSpace?: "pre-line" | "pre-wrap" | "normal";
@@ -29,6 +31,8 @@ export const KinsokuText: React.FC<KinsokuTextProps> = ({
   fontSizePx,
   lineHeightPx,
   fontWeight = 400,
+  fontStyle = "normal",
+  underline = false,
   letterSpacingEm = 0,
   tabularNums = false,
   whiteSpace = "pre-line",
@@ -98,6 +102,7 @@ export const KinsokuText: React.FC<KinsokuTextProps> = ({
       fontSizePx,
       lineHeightPx,
       fontWeight,
+      fontStyle,
       letterSpacingPx,
       tabularNums,
       whiteSpace,
@@ -109,6 +114,7 @@ export const KinsokuText: React.FC<KinsokuTextProps> = ({
     fontSizePx,
     lineHeightPx,
     fontWeight,
+    fontStyle,
     letterSpacingPx,
     tabularNums,
     whiteSpace,
@@ -120,13 +126,23 @@ export const KinsokuText: React.FC<KinsokuTextProps> = ({
     lineBreak: "strict",
     wordBreak: "normal",
     overflowWrap: "break-word",
+    fontWeight,
+    fontStyle,
+    ...(whiteSpace === "pre-wrap" ? { whiteSpace: "pre-wrap" } : {}),
     ...style,
     textAlign: align,
   };
+  const inlineUnderlineStyle: React.CSSProperties = underline
+    ? {
+        textDecoration: "underline",
+        textUnderlineOffset: "0.14em",
+        textDecorationThickness: "0.068em",
+      }
+    : {};
 
   if (!lines || lines.length === 0) {
     return (
-      <Tag ref={elRef} className={className} style={baseStyle}>
+      <Tag ref={elRef} className={className} style={{ ...baseStyle, ...inlineUnderlineStyle }}>
         {text}
       </Tag>
     );
@@ -135,7 +151,7 @@ export const KinsokuText: React.FC<KinsokuTextProps> = ({
   // Keep single-line inline span behavior intact (e.g., editionMeta flex-end/center badge hugging)
   if (as === "span" && lines.length === 1 && align !== "justify") {
     return (
-      <Tag ref={elRef} className={className} style={baseStyle}>
+      <Tag ref={elRef} className={className} style={{ ...baseStyle, ...inlineUnderlineStyle }}>
         {lines[0].text}
       </Tag>
     );
@@ -168,7 +184,18 @@ export const KinsokuText: React.FC<KinsokuTextProps> = ({
               <span
                 key={idx}
                 className="flex w-full items-baseline whitespace-pre"
-                style={{ textAlign: "left" }}
+                style={{
+                  textAlign: "left",
+                  ...(underline
+                    ? {
+                        backgroundImage:
+                          "linear-gradient(to right, currentColor, currentColor)",
+                        backgroundRepeat: "no-repeat",
+                        backgroundSize: "100% max(0.75px, 0.068em)",
+                        backgroundPosition: `0 ${Math.round((lineHeightPx / 2 + fontSizePx * 0.44) * 10) / 10}px`,
+                      }
+                    : {}),
+                }}
               >
                 {groups.map((g, gIdx) => (
                   <React.Fragment key={gIdx}>
@@ -210,8 +237,10 @@ export const KinsokuText: React.FC<KinsokuTextProps> = ({
             key={idx}
             className="block"
             style={{
+              ...(whiteSpace === "pre-wrap" ? { whiteSpace: "pre-wrap" } : {}),
               textAlign: align === "justify" ? "left" : align,
               letterSpacing: adjustedLetterSpacing,
+              ...inlineUnderlineStyle,
             }}
           >
             {line.text}

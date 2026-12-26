@@ -9,6 +9,27 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+@property --ambient-color {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: #c4c9d4;
+}
+
+.am-ambient-glow {
+  background:
+    radial-gradient(64rem 48rem at 16% 18%, color-mix(in srgb, var(--ambient-color) 30%, transparent), transparent 66%),
+    radial-gradient(58rem 44rem at 80% 68%, color-mix(in srgb, var(--ambient-color) 35%, transparent), transparent 68%),
+    radial-gradient(46rem 36rem at 52% 40%, color-mix(in srgb, var(--ambient-color) 20%, transparent), transparent 72%);
+  transition: --ambient-color 480ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform: translate3d(0, 0, 0);
+}
+
+.am-stage-glow {
+  background: radial-gradient(42rem 36rem at 50% 48%, color-mix(in srgb, var(--ambient-color) 22%, transparent), transparent 70%);
+  transition: --ambient-color 480ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform: translate3d(0, 0, 0);
+}
+
 :root {
   color-scheme: light;
   --am-bg: #f5f5f7;
@@ -83,6 +104,23 @@ html.dark {
 
 html.dark .am-canvas-bg {
   background-color: #1c1c1e;
+}
+
+/* iOS black-translucent light-mode status bar readability scrim (Android untouched) */
+@supports (-webkit-touch-callout: none) {
+  .am-ios-statusbar-scrim {
+    height: env(safe-area-inset-top, 0px);
+    background: linear-gradient(
+      to bottom,
+      rgba(15, 15, 18, 0.42) 0%,
+      rgba(15, 15, 18, 0.18) 62%,
+      rgba(15, 15, 18, 0) 100%
+    );
+  }
+
+  html.dark .am-ios-statusbar-scrim {
+    background: none;
+  }
 }
 
 /* Translucent Middle Editor Pane */
@@ -522,11 +560,118 @@ html.dark .am-glass-modal {
 }
 
 @media (pointer: fine) {
-  *,
-  *:hover,
-  *:active,
-  *:focus {
-    cursor: none !important;
+  :root,
+  html[data-cursor-pack="default-dark"] {
+    --vc-cur-arrow: url("/assets/cursors/default/dark/pointer.png?v=4") 3 9, auto;
+    --vc-cur-hand: url("/assets/cursors/default/dark/link.png?v=4") 13 7, pointer;
+    --vc-cur-ibeam: url("/assets/cursors/default/dark/beam.png?v=4") 15 15, text;
+    --vc-cur-no: url("/assets/cursors/default/dark/unavailable.png?v=4") 15 15, not-allowed;
+    --vc-cur-sizeall: url("/assets/cursors/default/dark/move.png?v=4") 15 15, move;
+    --vc-cur-sizens: url("/assets/cursors/default/dark/vert.png?v=4") 15 15, ns-resize;
+    --vc-cur-sizewe: url("/assets/cursors/default/dark/horz.png?v=4") 15 15, ew-resize;
+    --vc-cur-sizenwse: url("/assets/cursors/default/dark/dgn1.png?v=4") 15 15, nwse-resize;
+    --vc-cur-sizenesw: url("/assets/cursors/default/dark/dgn2.png?v=4") 15 15, nesw-resize;
+    --vc-cur-crosshair: url("/assets/cursors/default/dark/precision.png?v=4") 15 15, crosshair;
+    --vc-cur-help: url("/assets/cursors/default/dark/help.png?v=4") 3 9, help;
+  }
+
+  html.dark,
+  html[data-cursor-pack="default-light"] {
+    --vc-cur-arrow: url("/assets/cursors/default/light/pointer.png?v=4") 3 9, auto;
+    --vc-cur-hand: url("/assets/cursors/default/light/link.png?v=4") 13 7, pointer;
+    --vc-cur-ibeam: url("/assets/cursors/default/light/beam.png?v=4") 15 15, text;
+    --vc-cur-no: url("/assets/cursors/default/light/unavailable.png?v=4") 15 15, not-allowed;
+    --vc-cur-sizeall: url("/assets/cursors/default/light/move.png?v=4") 15 15, move;
+    --vc-cur-sizens: url("/assets/cursors/default/light/vert.png?v=4") 15 15, ns-resize;
+    --vc-cur-sizewe: url("/assets/cursors/default/light/horz.png?v=4") 15 15, ew-resize;
+    --vc-cur-sizenwse: url("/assets/cursors/default/light/dgn1.png?v=4") 15 15, nwse-resize;
+    --vc-cur-sizenesw: url("/assets/cursors/default/light/dgn2.png?v=4") 15 15, nesw-resize;
+    --vc-cur-crosshair: url("/assets/cursors/default/light/precision.png?v=4") 15 15, crosshair;
+    --vc-cur-help: url("/assets/cursors/default/light/help.png?v=4") 3 9, help;
+  }
+
+  html,
+  body,
+  .cursor-default {
+    cursor: var(--vc-cur-arrow);
+  }
+
+  a,
+  button,
+  summary,
+  select,
+  label,
+  [role="button"],
+  [role="switch"],
+  [role="menuitem"],
+  [role="option"],
+  [role="tab"],
+  input[type="checkbox"],
+  input[type="radio"],
+  input[type="range"],
+  input[type="file"],
+  input[type="color"],
+  input[type="submit"],
+  input[type="button"],
+  .cursor-pointer {
+    cursor: var(--vc-cur-hand) !important;
+  }
+
+  input[type="text"],
+  input[type="email"],
+  input[type="password"],
+  input[type="search"],
+  input[type="url"],
+  input[type="number"],
+  input[type="tel"],
+  textarea,
+  [contenteditable="true"],
+  .cursor-text,
+  .select-text {
+    cursor: var(--vc-cur-ibeam) !important;
+  }
+
+  [draggable="true"],
+  .cursor-grab,
+  .cursor-grabbing,
+  .cursor-move {
+    cursor: var(--vc-cur-sizeall) !important;
+  }
+
+  .cursor-ns-resize,
+  .cursor-row-resize {
+    cursor: var(--vc-cur-sizens) !important;
+  }
+
+  .cursor-ew-resize,
+  .cursor-col-resize {
+    cursor: var(--vc-cur-sizewe) !important;
+  }
+
+  .cursor-nwse-resize {
+    cursor: var(--vc-cur-sizenwse) !important;
+  }
+
+  .cursor-nesw-resize {
+    cursor: var(--vc-cur-sizenesw) !important;
+  }
+
+  .cursor-crosshair {
+    cursor: var(--vc-cur-crosshair) !important;
+  }
+
+  .cursor-help {
+    cursor: var(--vc-cur-help) !important;
+  }
+
+  :disabled,
+  button:disabled,
+  input:disabled,
+  select:disabled,
+  textarea:disabled,
+  [aria-disabled="true"],
+  .cursor-not-allowed {
+    cursor: var(--vc-cur-no) !important;
   }
 }
 
@@ -593,6 +738,53 @@ html.dark .vc-db-scrollbar::-webkit-scrollbar-thumb:hover {
   background: rgba(245, 245, 247, 0.44);
   border: 2px solid transparent;
   background-clip: content-box;
+}
+
+/* Bare thumb-only scrollbar (no outer rectangular track or border) */
+.vc-thumb-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(29, 29, 31, 0.24) transparent;
+}
+
+.vc-thumb-scrollbar::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+  background: transparent;
+}
+
+.vc-thumb-scrollbar::-webkit-scrollbar-track,
+.vc-thumb-scrollbar::-webkit-scrollbar-track-piece,
+.vc-thumb-scrollbar::-webkit-scrollbar-corner {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+
+.vc-thumb-scrollbar::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.vc-thumb-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(29, 29, 31, 0.24);
+  border-radius: 9999px;
+}
+
+.vc-thumb-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(29, 29, 31, 0.42);
+}
+
+html.dark .vc-thumb-scrollbar {
+  scrollbar-color: rgba(245, 245, 247, 0.28) transparent;
+}
+
+html.dark .vc-thumb-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(245, 245, 247, 0.28);
+}
+
+html.dark .vc-thumb-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(245, 245, 247, 0.46);
 }
 
 .print-card-frame {
@@ -2646,4 +2838,5 @@ html.dark .vc-twikoo-theme .twikoo .tk-admin .tk-regist .tk-button:hover:not(:di
 .vc-twikoo-theme.vc-hide-meta .twikoo .tk-comments > .tk-submit .tk-preview-container {
   margin-left: 0 !important;
 }
+
 

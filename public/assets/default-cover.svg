@@ -1,43 +1,190 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" width="600" height="600" role="img" aria-label="Default album cover">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" width="600" height="600" role="img" aria-label="Default LP vinyl cover">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#ECE7DD"/>
-      <stop offset="100%" stop-color="#D7D0C2"/>
+    <linearGradient id="lpBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F1ECE2"/>
+      <stop offset="52%" stop-color="#E5DFD3"/>
+      <stop offset="100%" stop-color="#D4CCB9"/>
     </linearGradient>
-    <radialGradient id="vinyl" cx="50%" cy="48%" r="52%">
-      <stop offset="0%" stop-color="#323236"/>
-      <stop offset="65%" stop-color="#1E1E21"/>
-      <stop offset="100%" stop-color="#141416"/>
+    <radialGradient id="lpBgGlow" cx="34%" cy="28%" r="72%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="sheen" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.14"/>
-      <stop offset="45%" stop-color="#FFFFFF" stop-opacity="0"/>
-      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.06"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+
+    <radialGradient id="lpDropShadow" cx="50%" cy="51.5%" r="50%">
+      <stop offset="78%" stop-color="#1A1712" stop-opacity="0.34"/>
+      <stop offset="88%" stop-color="#1A1712" stop-opacity="0.16"/>
+      <stop offset="96%" stop-color="#1A1712" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#1A1712" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="lpDiscBase" cx="46%" cy="44%" r="56%">
+      <stop offset="0%" stop-color="#222226"/>
+      <stop offset="32%" stop-color="#141417"/>
+      <stop offset="68%" stop-color="#0E0E10"/>
+      <stop offset="92%" stop-color="#18181B"/>
+      <stop offset="100%" stop-color="#09090B"/>
+    </radialGradient>
+
+    <radialGradient id="lpRimSpec" cx="50%" cy="50%" r="50%">
+      <stop offset="96%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="98.6%" stop-color="#FFFFFF" stop-opacity="0.24"/>
+      <stop offset="99.6%" stop-color="#000000" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="lpBowTieA" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24"/>
+      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.02"/>
     </linearGradient>
-    <radialGradient id="label" cx="42%" cy="38%" r="65%">
-      <stop offset="0%" stop-color="#EFEAE0"/>
-      <stop offset="100%" stop-color="#CFC6B6"/>
+    <linearGradient id="lpBowTieB" x1="1" y1="1" x2="0" y2="0">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.2"/>
+      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.01"/>
+    </linearGradient>
+    <linearGradient id="lpWarmBounce" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFE9C7" stop-opacity="0.1"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#C8DCFF" stop-opacity="0.08"/>
+    </linearGradient>
+
+    <filter id="lpSoftBlur" x="-12%" y="-12%" width="124%" height="124%">
+      <feGaussianBlur stdDeviation="11"/>
+    </filter>
+    <filter id="lpFineBlur" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur stdDeviation="4.5"/>
+    </filter>
+
+    <radialGradient id="lpDeadWax" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#0A0A0C"/>
+      <stop offset="82%" stop-color="#1D1D21"/>
+      <stop offset="93%" stop-color="#111114"/>
+      <stop offset="100%" stop-color="#0B0B0D"/>
     </radialGradient>
+
+    <radialGradient id="lpLabelPaper" cx="38%" cy="32%" r="72%">
+      <stop offset="0%" stop-color="#F7F2E7"/>
+      <stop offset="55%" stop-color="#E8DFCE"/>
+      <stop offset="100%" stop-color="#CFC3AE"/>
+    </radialGradient>
+
+    <radialGradient id="lpSpindleShadow" cx="45%" cy="42%" r="60%">
+      <stop offset="0%" stop-color="#D7D0C2"/>
+      <stop offset="72%" stop-color="#EAE4D9"/>
+      <stop offset="100%" stop-color="#B9B0A0"/>
+    </radialGradient>
+
+    <clipPath id="lpDiscClip">
+      <circle cx="300" cy="300" r="224"/>
+    </clipPath>
+    <clipPath id="lpGrooveClip">
+      <path d="M300,82 A218,218 0 1,0 300,518 A218,218 0 1,0 300,82 Z M300,204 A96,96 0 1,1 300,396 A96,96 0 1,1 300,204 Z" clip-rule="evenodd"/>
+    </clipPath>
   </defs>
 
-  <rect width="600" height="600" fill="url(#bg)"/>
-  <circle cx="300" cy="300" r="218" fill="url(#vinyl)"/>
-  <circle cx="300" cy="300" r="218" fill="url(#sheen)"/>
+  <!-- Archival sleeve background -->
+  <rect width="600" height="600" fill="url(#lpBg)"/>
+  <rect width="600" height="600" fill="url(#lpBgGlow)"/>
 
-  <g fill="none" stroke="#FFFFFF" stroke-opacity="0.075" stroke-width="1">
-    <circle cx="300" cy="300" r="198"/>
-    <circle cx="300" cy="300" r="184"/>
-    <circle cx="300" cy="300" r="170"/>
-    <circle cx="300" cy="300" r="156"/>
-    <circle cx="300" cy="300" r="142"/>
-    <circle cx="300" cy="300" r="128"/>
-    <circle cx="300" cy="300" r="114"/>
-    <circle cx="300" cy="300" r="98"/>
+  <!-- Ground shadow under vinyl disc -->
+  <circle cx="300" cy="311" r="236" fill="url(#lpDropShadow)"/>
+
+  <!-- Vinyl disc base -->
+  <circle cx="300" cy="300" r="224" fill="url(#lpDiscBase)"/>
+
+  <!-- Clipped grooves & realistic specular reflections -->
+  <g clip-path="url(#lpDiscClip)">
+    <!-- Subtle run-out / dead-wax sheen outside label -->
+    <circle cx="300" cy="300" r="102" fill="url(#lpDeadWax)"/>
+
+    <!-- Realistic bow-tie anisotropic light bands across grooves -->
+    <g clip-path="url(#lpGrooveClip)" filter="url(#lpSoftBlur)">
+      <path d="M300,300 L146,82 A265,265 0 0,1 268,42 Z" fill="url(#lpBowTieA)"/>
+      <path d="M300,300 L454,518 A265,265 0 0,1 332,558 Z" fill="url(#lpBowTieB)"/>
+      <path d="M300,300 L492,158 A265,265 0 0,1 540,248 Z" fill="#FFFFFF" fill-opacity="0.065"/>
+      <path d="M300,300 L108,442 A265,265 0 0,1 60,352 Z" fill="#FFFFFF" fill-opacity="0.055"/>
+    </g>
+
+    <!-- Sharper secondary sheen highlight lines -->
+    <g clip-path="url(#lpGrooveClip)" filter="url(#lpFineBlur)">
+      <path d="M300,300 L185,78 L220,66 Z" fill="#FFFFFF" fill-opacity="0.16"/>
+      <path d="M300,300 L415,522 L380,534 Z" fill="#FFFFFF" fill-opacity="0.14"/>
+    </g>
+
+    <circle cx="300" cy="300" r="224" fill="url(#lpWarmBounce)"/>
+
+    <!-- Microgrooves grouped into realistic track bands -->
+    <g fill="none" stroke="#FFFFFF" stroke-linecap="round">
+      <!-- Lead-in outer edge -->
+      <circle cx="300" cy="300" r="219" stroke-opacity="0.14" stroke-width="0.9"/>
+      <circle cx="300" cy="300" r="216" stroke-opacity="0.06" stroke-width="0.7"/>
+
+      <!-- Track 1 -->
+      <circle cx="300" cy="300" r="211" stroke-opacity="0.085" stroke-width="0.7"/>
+      <circle cx="300" cy="300" r="206" stroke-opacity="0.055" stroke-width="0.6"/>
+      <circle cx="300" cy="300" r="201" stroke-opacity="0.08" stroke-width="0.7"/>
+      <circle cx="300" cy="300" r="196" stroke-opacity="0.05" stroke-width="0.6"/>
+      <circle cx="300" cy="300" r="191" stroke-opacity="0.09" stroke-width="0.7"/>
+      <circle cx="300" cy="300" r="186" stroke-opacity="0.06" stroke-width="0.6"/>
+      <circle cx="300" cy="300" r="181" stroke-opacity="0.08" stroke-width="0.7"/>
+      <!-- Track gap 1-2 -->
+      <circle cx="300" cy="300" r="176" stroke-opacity="0.16" stroke-width="1.3"/>
+
+      <!-- Track 2 -->
+      <circle cx="300" cy="300" r="171" stroke-opacity="0.08" stroke-width="0.7"/>
+      <circle cx="300" cy="300" r="166" stroke-opacity="0.05" stroke-width="0.6"/>
+      <circle cx="300" cy="300" r="161" stroke-opacity="0.09" stroke-width="0.7"/>
+      <circle cx="300" cy="300" r="156" stroke-opacity="0.055" stroke-width="0.6"/>
+      <circle cx="300" cy="300" r="151" stroke-opacity="0.075" stroke-width="0.7"/>
+      <circle cx="300" cy="300" r="146" stroke-opacity="0.05" stroke-width="0.6"/>
+      <!-- Track gap 2-3 -->
+      <circle cx="300" cy="300" r="141" stroke-opacity="0.17" stroke-width="1.4"/>
+
+      <!-- Track 3 -->
+      <circle cx="300" cy="300" r="136" stroke-opacity="0.08" stroke-width="0.7"/>
+      <circle cx="300" cy="300" r="131" stroke-opacity="0.05" stroke-width="0.6"/>
+      <circle cx="300" cy="300" r="126" stroke-opacity="0.085" stroke-width="0.7"/>
+      <circle cx="300" cy="300" r="121" stroke-opacity="0.055" stroke-width="0.6"/>
+      <circle cx="300" cy="300" r="116" stroke-opacity="0.08" stroke-width="0.7"/>
+      <circle cx="300" cy="300" r="111" stroke-opacity="0.05" stroke-width="0.6"/>
+      <!-- Track gap 3 / lead-out -->
+      <circle cx="300" cy="300" r="105" stroke-opacity="0.18" stroke-width="1.2"/>
+    </g>
+
+    <!-- Subtle dark groove valleys for extra depth -->
+    <g fill="none" stroke="#000000" stroke-opacity="0.34" stroke-width="1.1">
+      <circle cx="300" cy="300" r="174.2"/>
+      <circle cx="300" cy="300" r="139.2"/>
+      <circle cx="300" cy="300" r="103.2"/>
+    </g>
+
+    <!-- Subtle run-out spiral cue -->
+    <circle cx="300" cy="300" r="95" fill="none" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="0.7"/>
+    <circle cx="300" cy="300" r="89" fill="none" stroke="#FFFFFF" stroke-opacity="0.05" stroke-width="0.6"/>
+
+    <!-- Outer glossy bevel highlight -->
+    <circle cx="300" cy="300" r="224" fill="url(#lpRimSpec)"/>
   </g>
 
-  <circle cx="300" cy="300" r="78" fill="url(#label)"/>
-  <circle cx="300" cy="300" r="70" fill="none" stroke="#8C8375" stroke-opacity="0.35" stroke-width="1.2"/>
-  <circle cx="300" cy="300" r="12" fill="#ECE7DD"/>
-  <circle cx="300" cy="300" r="12" fill="none" stroke="#1E1E21" stroke-opacity="0.25" stroke-width="1"/>
+  <!-- Label recessed edge shadow -->
+  <circle cx="300" cy="300" r="82" fill="none" stroke="#000000" stroke-opacity="0.55" stroke-width="3"/>
+
+  <!-- Center paper label -->
+  <circle cx="300" cy="300" r="80" fill="url(#lpLabelPaper)"/>
+  <circle cx="300" cy="300" r="78.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="0.9"/>
+  <circle cx="300" cy="300" r="71" fill="none" stroke="#7E7566" stroke-opacity="0.38" stroke-width="1.1"/>
+  <circle cx="300" cy="300" r="66" fill="none" stroke="#7E7566" stroke-opacity="0.2" stroke-width="0.8"/>
+
+  <!-- Raised center pressing ring -->
+  <circle cx="300" cy="300" r="29" fill="none" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="1.2"/>
+  <circle cx="300" cy="300" r="28" fill="none" stroke="#8A8070" stroke-opacity="0.32" stroke-width="1"/>
+
+  <!-- Minimal archival label emblem bar (no text clutter) -->
+  <rect x="264" y="256" width="72" height="2.4" rx="1.2" fill="#6D6457" fill-opacity="0.45"/>
+  <rect x="278" y="340" width="44" height="1.8" rx="0.9" fill="#6D6457" fill-opacity="0.32"/>
+
+  <!-- Spindle hole -->
+  <circle cx="300" cy="300" r="11.5" fill="url(#lpSpindleShadow)"/>
+  <circle cx="300" cy="300" r="11.5" fill="none" stroke="#1E1E21" stroke-opacity="0.32" stroke-width="1"/>
+  <circle cx="300" cy="300" r="10.2" fill="none" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="0.6"/>
 </svg>

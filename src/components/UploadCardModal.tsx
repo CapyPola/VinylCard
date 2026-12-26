@@ -16,7 +16,7 @@ import {
   normalizeCatalogNumber,
   type CommunityCardEntry,
 } from "../data/communityCards";
-import type { VinylCardData } from "../types/card";
+import { resolveDisplayYear, type VinylCardData } from "../types/card";
 import type { UserProfile } from "../types/user";
 import { formatBackArtistDisplay, resolveDisplayCoverUrl } from "./VinylCard";
 
@@ -106,7 +106,11 @@ export const UploadCardModal: React.FC<UploadCardModalProps> = ({
         formatBackArtistDisplay(c.personnel),
         c.genre,
         c.originalLabel,
+        c.promoLabel,
+        c.reissueLabel,
         c.originalYear,
+        c.promoYear,
+        c.reissueYear,
         c.catalogNumber,
       ]
         .filter(Boolean)
@@ -345,7 +349,7 @@ export const UploadCardModal: React.FC<UploadCardModalProps> = ({
                         const metaParts = [
                           isCd ? "CD" : "LP",
                           artist,
-                          c.originalYear,
+                          resolveDisplayYear(c),
                           c.catalogNumber,
                           alreadyUploaded ? "已上传过" : "",
                           hasCatalogDup ? "社区已有相同编号" : "",

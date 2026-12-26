@@ -180,6 +180,30 @@ function runMigrations(db: DatabaseSync): void {
       updated_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_version_updates_published ON version_updates(published_at DESC);
+
+    CREATE TABLE IF NOT EXISTS password_reset_codes (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      email TEXT NOT NULL,
+      code_hash TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      used INTEGER NOT NULL DEFAULT 0,
+      expires_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_password_reset_email ON password_reset_codes(LOWER(email), created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS registration_email_codes (
+      id TEXT PRIMARY KEY,
+      email TEXT NOT NULL,
+      code_hash TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      used INTEGER NOT NULL DEFAULT 0,
+      expires_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_registration_email_codes_email ON registration_email_codes(LOWER(email), created_at DESC);
   `);
 
   const releaseCountRow = db
@@ -252,6 +276,22 @@ export function hashSessionToken(token: string): string {
   return crypto.createHash("sha256").update(token).digest("hex");
 }
 
+function filterNonCustomModuleIdsServer(raw: unknown): unknown {
+  if (!Array.isArray(raw)) return raw;
+  return raw.filter((id) => typeof id !== "string" || !id.startsWith("custom:"));
+}
+
+function filterNonCustomModuleMapServer(raw: unknown): unknown {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!k.startsWith("custom:")) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 export function sanitizeCardForCommunityServer(
   rawCard: Record<string, unknown>
 ): Record<string, unknown> {
@@ -263,6 +303,15 @@ export function sanitizeCardForCommunityServer(
     recordGrade: "",
     cdMoreAlbums: [],
     lpMoreAlbums: [],
+    customTextModules: undefined,
+    cdModuleOrder: filterNonCustomModuleIdsServer(rawCard.cdModuleOrder),
+    lpModuleOrder: filterNonCustomModuleIdsServer(rawCard.lpModuleOrder),
+    cdHiddenModules: filterNonCustomModuleIdsServer(rawCard.cdHiddenModules),
+    lpHiddenModules: filterNonCustomModuleIdsServer(rawCard.lpHiddenModules),
+    moduleFonts: filterNonCustomModuleMapServer(rawCard.moduleFonts),
+    moduleFontSizes: filterNonCustomModuleMapServer(rawCard.moduleFontSizes),
+    moduleTextAligns: filterNonCustomModuleMapServer(rawCard.moduleTextAligns),
+    moduleTextStyles: filterNonCustomModuleMapServer(rawCard.moduleTextStyles),
     communityFieldSelections: undefined,
     communitySourceId: undefined,
   };

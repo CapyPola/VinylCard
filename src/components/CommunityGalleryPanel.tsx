@@ -24,8 +24,15 @@ import {
   X,
 } from "lucide-react";
 import {
+  buildArtistFilterOptions,
+  buildGenreFilterOptions,
+  cardMatchesArtistFilter,
+  cardMatchesGenreFilter,
   getEffectiveCardDimensions,
   resolveCoverArtCreditDisplay,
+  resolveDisplayLabel,
+  resolveDisplayRegion,
+  resolveDisplayYear,
   type VinylCardData,
 } from "../types/card";
 import {
@@ -54,8 +61,8 @@ import {
 import { FluidSegmentedControl } from "./FluidSegmentedControl";
 import { GlassTextarea } from "./GlassTextarea";
 import {
-  DEFAULT_COVER_PLACEHOLDER_URL,
   formatBackArtistDisplay,
+  getDefaultCoverPlaceholderUrl,
   handleCoverImageError,
   resolveDisplayCoverUrl,
   VinylCard,
@@ -79,11 +86,11 @@ const SUPPLEMENT_CATEGORY_META: Record<
     placeholder: "补充首版/再版压片厂牌、刻片编号、母带重刻或装帧细节...",
   },
   awards: {
-    label: "奖项 / 评价",
+    label: "奖项与评价",
     placeholder: "补充榜单排名、媒体评分或权威乐评引语...",
   },
   characteristics: {
-    label: "音乐特性",
+    label: "创作与幕后",
     placeholder: "补充创作背景、乐手编排、录音花絮或曲风特色段落...",
   },
 };
@@ -171,11 +178,15 @@ function scoreCommunityMatch(entry: CommunityCardEntry, rawQuery: string): numbe
 
   const secondaryFields = [
     card.originalLabel ?? "",
+    card.promoLabel ?? "",
     card.reissueLabel ?? "",
     card.originalRegion ?? "",
+    card.promoRegion ?? "",
+    card.reissueRegion ?? "",
     card.originalYear ?? "",
+    card.promoYear ?? "",
+    card.reissueYear ?? "",
     card.catalogNumber ?? "",
-    card.tagline ?? "",
     card.cardFormat === "cd" ? "cd" : "lp",
     entry.authorName ?? "",
   ].map((s) => s.toLowerCase());
@@ -390,6 +401,7 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
   const savedScrollTopRef = useRef<number>(0);
   const [searchQuery, setSearchQuery] = useState("");
   const [genreFilter, setGenreFilter] = useState<string>("all");
+  const [artistFilter, setArtistFilter] = useState<string>("all");
   const [regionFilter, setRegionFilter] = useState<string>("all");
   const [yearFilter, setYearFilter] = useState<string>("all");
   const [formatFilter, setFormatFilter] = useState<CommunityFormatFilter>("all");
@@ -458,24 +470,28 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
   );
 
   const genreOptions = useMemo(() => {
-    const set = new Set<string>();
-    mergedEntries.forEach((e) => {
-      const g = e.card.genre?.trim();
-      if (g) set.add(g);
-    });
+    const options = buildGenreFilterOptions(mergedEntries.map((e) => e.card.genre));
     return [
       { value: "all", label: "全部风格" },
-      ...Array.from(set)
-        .sort((a, b) => a.localeCompare(b))
-        .map((g) => ({ value: g, label: g })),
+      ...options.map((g) => ({ value: g.key, label: g.label })),
+    ];
+  }, [mergedEntries]);
+
+  const artistOptions = useMemo(() => {
+    const options = buildArtistFilterOptions(mergedEntries.map((e) => e.card.personnel));
+    return [
+      { value: "all", label: "全部艺人" },
+      ...options.map((a) => ({ value: a.key, label: a.label })),
     ];
   }, [mergedEntries]);
 
   const regionOptions = useMemo(() => {
     const set = new Set<string>();
     mergedEntries.forEach((e) => {
-      const r = e.card.originalRegion?.trim().toUpperCase();
-      if (r) set.add(r);
+      [e.card.promoRegion, e.card.originalRegion, e.card.reissueRegion].forEach((raw) => {
+        const r = raw?.trim().toUpperCase();
+        if (r) set.add(r);
+      });
     });
     return [
       { value: "all", label: "全部地区" },
@@ -488,8 +504,10 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
   const yearOptions = useMemo(() => {
     const set = new Set<string>();
     mergedEntries.forEach((e) => {
-      const y = e.card.originalYear?.trim();
-      if (y) set.add(y);
+      [e.card.promoYear, e.card.originalYear, e.card.reissueYear].forEach((raw) => {
+        const y = raw?.trim();
+        if (y) set.add(y);
+      });
     });
     return [
       { value: "all", label: "全部年份" },
@@ -505,14 +523,24 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
       const { card } = entry;
       const fmt: "lp" | "cd" = card.cardFormat === "cd" ? "cd" : "lp";
       if (formatFilter !== "all" && fmt !== formatFilter) continue;
-      if (genreFilter !== "all" && card.genre.trim() !== genreFilter) continue;
+      if (!cardMatchesGenreFilter(card.genre, genreFilter)) continue;
+      if (!cardMatchesArtistFilter(card.personnel, artistFilter)) continue;
       if (
         regionFilter !== "all" &&
-        (card.originalRegion ?? "").trim().toUpperCase() !== regionFilter
+        ![card.promoRegion, card.originalRegion, card.reissueRegion].some(
+          (raw) => (raw ?? "").trim().toUpperCase() === regionFilter
+        )
       ) {
         continue;
       }
-      if (yearFilter !== "all" && card.originalYear.trim() !== yearFilter) continue;
+      if (
+        yearFilter !== "all" &&
+        ![card.originalYear, card.promoYear, card.reissueYear].some(
+          (raw) => (raw ?? "").trim() === yearFilter
+        )
+      ) {
+        continue;
+      }
 
       const score = scoreCommunityMatch(entry, searchQuery);
       if (score <= 0) continue;
@@ -527,11 +555,11 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
     });
 
     return scored.map((s) => s.entry);
-  }, [mergedEntries, formatFilter, genreFilter, regionFilter, yearFilter, searchQuery]);
+  }, [mergedEntries, formatFilter, genreFilter, artistFilter, regionFilter, yearFilter, searchQuery]);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, genreFilter, regionFilter, yearFilter, formatFilter, pageSize]);
+  }, [searchQuery, genreFilter, artistFilter, regionFilter, yearFilter, formatFilter, pageSize]);
 
   const totalPages = Math.max(1, Math.ceil(filteredEntries.length / pageSize));
   const safeCurrentPage = Math.min(currentPage, totalPages);
@@ -554,6 +582,7 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
   const hasActiveFilters =
     searchQuery.trim().length > 0 ||
     genreFilter !== "all" ||
+    artistFilter !== "all" ||
     regionFilter !== "all" ||
     yearFilter !== "all" ||
     formatFilter !== "all";
@@ -561,6 +590,7 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
   const resetAllFilters = () => {
     setSearchQuery("");
     setGenreFilter("all");
+    setArtistFilter("all");
     setRegionFilter("all");
     setYearFilter("all");
     setFormatFilter("all");
@@ -1099,15 +1129,37 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                   {/* Full Card Metadata Archive */}
                   <div className="am-glass-card am-mobile-flat am-mobile-flat-divider space-y-5 rounded-3xl p-5 max-lg:px-0 max-lg:pt-5 max-lg:pb-0 sm:p-6">
                     <div className="am-mobile-flat grid grid-cols-1 gap-3 rounded-2xl bg-black/[0.03] p-4 text-xs leading-relaxed text-[#3A3A3C] tabular-nums max-lg:p-0 sm:grid-cols-2 dark:bg-white/[0.04] dark:text-[#D1D1D6]">
+                      {(detailEntry.card.promoLabel ||
+                        detailEntry.card.promoYear ||
+                        detailEntry.card.promoRegion) && (
+                        <div>
+                          <span className="text-[#6E6E73] dark:text-[#98989D]">
+                            見本盤：
+                          </span>
+                          {[
+                            detailEntry.card.promoLabel?.trim(),
+                            detailEntry.card.promoYear?.trim(),
+                            detailEntry.card.promoRegion?.trim()
+                              ? `(${detailEntry.card.promoRegion.trim()})`
+                              : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" ") || "—"}
+                        </div>
+                      )}
                       <div>
                         <span className="text-[#6E6E73] dark:text-[#98989D]">
                           首版发行：
                         </span>
-                        {detailEntry.card.originalLabel || "—"}{" "}
-                        {detailEntry.card.originalYear || ""}{" "}
-                        {detailEntry.card.originalRegion
-                          ? `(${detailEntry.card.originalRegion})`
-                          : ""}
+                        {[
+                          detailEntry.card.originalLabel?.trim(),
+                          detailEntry.card.originalYear?.trim(),
+                          detailEntry.card.originalRegion?.trim()
+                            ? `(${detailEntry.card.originalRegion.trim()})`
+                            : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" ") || "—"}
                       </div>
                       {(detailEntry.card.reissueLabel ||
                         detailEntry.card.reissueYear ||
@@ -1116,17 +1168,21 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                           <span className="text-[#6E6E73] dark:text-[#98989D]">
                             再版发行：
                           </span>
-                          {detailEntry.card.reissueLabel || "—"}{" "}
-                          {detailEntry.card.reissueYear || ""}{" "}
-                          {detailEntry.card.reissueRegion
-                            ? `(${detailEntry.card.reissueRegion})`
-                            : ""}
+                          {[
+                            detailEntry.card.reissueLabel?.trim(),
+                            detailEntry.card.reissueYear?.trim(),
+                            detailEntry.card.reissueRegion?.trim()
+                              ? `(${detailEntry.card.reissueRegion.trim()})`
+                              : "",
+                          ]
+                            .filter(Boolean)
+                            .join(" ") || "—"}
                         </div>
                       )}
                       {detailEntry.card.catalogNumber && (
                         <div className="font-mono">
                           <span className="font-sans text-[#6E6E73] dark:text-[#98989D]">
-                            编目编号：
+                            唱片编号：
                           </span>
                           {detailEntry.card.catalogNumber}
                         </div>
@@ -1164,20 +1220,17 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                     {detailEntry.card.awardsAndReviews.some((a) => a.trim()) && (
                       <div>
                         <div className="mb-1.5 text-[11px] font-semibold tracking-wider text-[#6E6E73] uppercase dark:text-[#98989D]">
-                          奖项 / 评价
+                          奖项与评价
                         </div>
-                        <ul className="space-y-1 text-xs leading-relaxed text-[#3A3A3C] dark:text-[#D1D1D6]">
+                        <div className="space-y-2 text-xs leading-relaxed text-[#3A3A3C] dark:text-[#D1D1D6]">
                           {detailEntry.card.awardsAndReviews
                             .filter((a) => a.trim())
                             .map((item, idx) => (
-                              <li key={idx} className="flex items-start gap-2">
-                                <span className="font-bold text-[#6E6E73] dark:text-[#98989D]">
-                                  ·
-                                </span>
-                                <span>{item}</span>
-                              </li>
+                              <p key={idx} className="whitespace-pre-line">
+                                {item}
+                              </p>
                             ))}
-                        </ul>
+                        </div>
                       </div>
                     )}
 
@@ -1186,7 +1239,7 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                     ) && (
                       <div>
                         <div className="mb-1.5 text-[11px] font-semibold tracking-wider text-[#6E6E73] uppercase dark:text-[#98989D]">
-                          音乐特性与背景
+                          创作与幕后
                         </div>
                         <div className="space-y-2 text-xs leading-relaxed text-[#3A3A3C] dark:text-[#D1D1D6]">
                           {detailEntry.card.musicalCharacteristics
@@ -1244,7 +1297,7 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                             补充词条（{entrySupplements.length}）
                           </h2>
                           <p className="mt-0.5 text-xs text-[#6E6E73] dark:text-[#98989D]">
-                            补充摘要、版本说明、奖项/评价或音乐特性；载入卡片编辑时可自由勾选与自定义内容混用
+                            补充摘要、版本说明、奖项与评价或创作与幕后；载入卡片编辑时可自由勾选与自定义内容混用
                           </p>
                         </div>
                       </div>
@@ -1271,8 +1324,8 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                               options={[
                                 { value: "tagline", label: "导语摘要" },
                                 { value: "editionInfo", label: "版本说明" },
-                                { value: "awards", label: "奖项/评价" },
-                                { value: "characteristics", label: "音乐特性" },
+                                { value: "awards", label: "奖项与评价" },
+                                { value: "characteristics", label: "创作与幕后" },
                               ]}
                             />
                           </div>
@@ -1342,11 +1395,11 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                           },
                           {
                             value: "awards",
-                            label: `奖项/评价 (${supplementCounts.awards})`,
+                            label: `奖项与评价 (${supplementCounts.awards})`,
                           },
                           {
                             value: "characteristics",
-                            label: `音乐特性 (${supplementCounts.characteristics})`,
+                            label: `创作与幕后 (${supplementCounts.characteristics})`,
                           },
                         ]}
                         className="w-full"
@@ -1376,11 +1429,11 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                             },
                             {
                               value: "awards",
-                              label: `奖项/评价 (${supplementCounts.awards})`,
+                              label: `奖项与评价 (${supplementCounts.awards})`,
                             },
                             {
                               value: "characteristics",
-                              label: `音乐特性 (${supplementCounts.characteristics})`,
+                              label: `创作与幕后 (${supplementCounts.characteristics})`,
                             },
                           ]}
                         />
@@ -1683,7 +1736,8 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                           </div>
                         ) : (
                           <img
-                            src={DEFAULT_COVER_PLACEHOLDER_URL}
+                            src={getDefaultCoverPlaceholderUrl(card.cardFormat)}
+                            data-fallback-url={getDefaultCoverPlaceholderUrl(card.cardFormat)}
                             alt={`${titleDisplay} - ${artistDisplay}`}
                             onError={handleCoverImageError}
                             className="h-full w-full object-cover"
@@ -1752,8 +1806,8 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                           <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[10.5px] text-white/80 tabular-nums">
                             <span className="truncate">
                               {[
-                                card.originalLabel,
-                                card.originalYear,
+                                resolveDisplayLabel(card),
+                                resolveDisplayYear(card),
                                 formatShortDate(entry.publishedAt),
                               ]
                                 .filter(Boolean)
@@ -1820,14 +1874,23 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
         {/* Filter Bar + Top-Right Layout & View Mode Controls */}
         <div className="flex flex-col gap-2.5 border-b border-black/[0.07] pb-3.5 sm:gap-3 sm:pb-4 dark:border-white/[0.08] xl:flex-row xl:items-center xl:justify-between">
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-            <div className="grid w-full grid-cols-3 gap-2 sm:flex sm:w-auto sm:items-center">
+            <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
               <AppleGlassSelect<string>
                 ariaLabel="按风格筛选"
                 size="sm"
                 value={genreFilter}
                 onChange={setGenreFilter}
                 options={genreOptions}
-                className="w-full min-w-0 sm:w-[152px]"
+                className="w-full min-w-0 sm:w-[144px]"
+              />
+
+              <AppleGlassSelect<string>
+                ariaLabel="按艺人筛选"
+                size="sm"
+                value={artistFilter}
+                onChange={setArtistFilter}
+                options={artistOptions}
+                className="w-full min-w-0 sm:w-[144px]"
               />
 
               <AppleGlassSelect<string>
@@ -1836,7 +1899,7 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                 value={regionFilter}
                 onChange={setRegionFilter}
                 options={regionOptions}
-                className="w-full min-w-0 sm:w-[132px]"
+                className="w-full min-w-0 sm:w-[128px]"
               />
 
               <AppleGlassSelect<string>
@@ -1845,7 +1908,7 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                 value={yearFilter}
                 onChange={setYearFilter}
                 options={yearOptions}
-                className="w-full min-w-0 sm:w-[116px]"
+                className="w-full min-w-0 sm:w-[112px]"
               />
             </div>
 
@@ -2027,7 +2090,8 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                     </div>
                   ) : (
                     <img
-                      src={DEFAULT_COVER_PLACEHOLDER_URL}
+                      src={getDefaultCoverPlaceholderUrl(card.cardFormat)}
+                      data-fallback-url={getDefaultCoverPlaceholderUrl(card.cardFormat)}
                       alt={`${titleDisplay} - ${artistDisplay}`}
                       onError={handleCoverImageError}
                       className="h-full w-full object-cover"
@@ -2132,10 +2196,10 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
 
               const metaParts = [
                 isCd ? "CD" : "LP",
-                card.originalYear?.trim(),
+                resolveDisplayYear(card),
                 card.genre?.trim(),
-                card.originalRegion?.trim().toUpperCase(),
-                card.originalLabel?.trim(),
+                resolveDisplayRegion(card).toUpperCase(),
+                resolveDisplayLabel(card),
                 card.catalogNumber?.trim(),
               ].filter(Boolean);
 
@@ -2170,7 +2234,8 @@ export const CommunityGalleryPanel: React.FC<CommunityGalleryPanelProps> = ({
                         />
                       ) : (
                         <img
-                          src={DEFAULT_COVER_PLACEHOLDER_URL}
+                          src={getDefaultCoverPlaceholderUrl(card.cardFormat)}
+                          data-fallback-url={getDefaultCoverPlaceholderUrl(card.cardFormat)}
                           alt={titleDisplay}
                           onError={handleCoverImageError}
                           className="h-full w-full object-cover"

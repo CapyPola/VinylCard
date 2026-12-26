@@ -1,5 +1,4 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { motion } from "motion/react";
 
 export interface FluidSegmentOption<T extends string> {
   value: T;
@@ -16,6 +15,7 @@ interface FluidSegmentedControlProps<T extends string> {
   onChange: (value: T) => void;
   shape?: "pill" | "rounded";
   layout?: "equal" | "auto";
+  expandOnMobile?: boolean;
   size?: "xs" | "sm" | "md" | "tall";
   disabled?: boolean;
   ariaLabel?: string;
@@ -34,6 +34,7 @@ export function FluidSegmentedControl<T extends string>({
   onChange,
   shape = "pill",
   layout = "equal",
+  expandOnMobile = false,
   size = "md",
   disabled = false,
   ariaLabel,
@@ -43,47 +44,16 @@ export function FluidSegmentedControl<T extends string>({
   const buttonRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [rects, setRects] = useState<SegmentRect[]>([]);
   const [visualValue, setVisualValue] = useState<T | null>(value);
-  const [isFluidActive, setIsFluidActive] = useState(false);
-
   const prevVisualRef = useRef<T | null>(value);
-  const settleTimerRef = useRef<number | null>(null);
 
   // Sync visualValue if parent prop changes externally (e.g. preset load, slider scrub)
   useEffect(() => {
-    setVisualValue(value);
+    setVisualValue((prev) => (prev === value ? prev : value));
+    prevVisualRef.current = value;
   }, [value]);
 
   const activeIndex =
     visualValue === null ? -1 : options.findIndex((opt) => opt.value === visualValue);
-
-  const triggerFluidMotion = (prev: T | null, next: T | null) => {
-    const hadPrev = prev !== null && options.some((opt) => opt.value === prev);
-    const hasNext = next !== null && options.some((opt) => opt.value === next);
-
-    if (settleTimerRef.current) {
-      window.clearTimeout(settleTimerRef.current);
-      settleTimerRef.current = null;
-    }
-
-    if (hadPrev && hasNext && prev !== next) {
-      setIsFluidActive(true);
-      settleTimerRef.current = window.setTimeout(() => {
-        setIsFluidActive(false);
-        settleTimerRef.current = null;
-      }, 420);
-    } else {
-      setIsFluidActive(false);
-    }
-  };
-
-  useEffect(() => {
-    const prev = prevVisualRef.current;
-    if (prev !== visualValue) {
-      prevVisualRef.current = visualValue;
-      triggerFluidMotion(prev, visualValue);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visualValue, options]);
 
   const measure = () => {
     const trackEl = trackRef.current;
@@ -134,12 +104,6 @@ export function FluidSegmentedControl<T extends string>({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [options.length]);
 
-  useEffect(() => {
-    return () => {
-      if (settleTimerRef.current) window.clearTimeout(settleTimerRef.current);
-    };
-  }, []);
-
   const outerRadiusClass = shape === "rounded" ? "rounded-xl" : "rounded-full";
   const innerRadiusClass = shape === "rounded" ? "rounded-[9px]" : "rounded-full";
 
@@ -176,15 +140,22 @@ export function FluidSegmentedControl<T extends string>({
   const targetRect = activeRect ?? fallbackRect;
   const showIndicator = Boolean(hasMeasured && activeRect && activeRect.width > 0);
 
+  const useGridOnDesktop = layout === "equal";
+  const useMobileGrid = !useGridOnDesktop && expandOnMobile;
+
   return (
     <div
       role="radiogroup"
       aria-label={ariaLabel}
       className={`relative ${
-        layout === "equal" ? "grid w-full" : "inline-flex items-center"
+        useGridOnDesktop
+          ? "grid w-full"
+          : useMobileGrid
+            ? "grid w-full sm:inline-flex sm:w-auto sm:items-center"
+            : "inline-flex items-center"
       } ${heightClass} ${outerRadiusClass} bg-black/[0.05] p-[3px] dark:bg-white/[0.08] ${className}`}
       style={
-        layout === "equal"
+        useGridOnDesktop || useMobileGrid
           ? { gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }
           : undefined
       }
@@ -192,93 +163,31 @@ export function FluidSegmentedControl<T extends string>({
       <div
         ref={trackRef}
         className={`relative ${
-          layout === "equal"
+          useGridOnDesktop
             ? "col-span-full grid h-full w-full"
-            : "flex h-full items-center"
+            : useMobileGrid
+              ? "col-span-full grid h-full w-full sm:flex sm:w-auto sm:items-center"
+              : "flex h-full items-center"
         }`}
         style={
-          layout === "equal"
+          useGridOnDesktop || useMobileGrid
             ? { gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }
             : undefined
         }
       >
         {hasMeasured && targetRect && (
-          <>
-            {/* Liquid metaball bridge layer (GPU-promoted; active during glide, quiet at rest) */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 z-0 transition-opacity duration-150"
-              style={{
-                filter: "url(#am-fluid-gooey)",
-                transform: "translateZ(0)",
-                willChange: "opacity",
-                opacity: showIndicator && isFluidActive ? 1 : 0,
-              }}
-            >
-              {/* Leading agile droplet */}
-              <motion.div
-                initial={false}
-                animate={{
-                  x: targetRect.left,
-                  width: targetRect.width,
-                }}
-                transition={{
-                  x: { type: "spring", stiffness: 440, damping: 28, mass: 0.52 },
-                  width: { type: "spring", stiffness: 420, damping: 28, mass: 0.56 },
-                }}
-                style={{ willChange: "transform, width" }}
-                className={`absolute top-0 bottom-0 left-0 ${innerRadiusClass} bg-[#1D1D1F] dark:bg-[#F5F5F7]`}
-              />
-
-              {/* Mid elastic waist bridge */}
-              <motion.div
-                initial={false}
-                animate={{
-                  x: targetRect.left,
-                  width: targetRect.width,
-                }}
-                transition={{
-                  x: { type: "spring", stiffness: 325, damping: 24, mass: 0.72 },
-                  width: { type: "spring", stiffness: 315, damping: 24, mass: 0.74 },
-                }}
-                style={{ willChange: "transform, width" }}
-                className={`absolute top-[2px] bottom-[2px] left-0 ${innerRadiusClass} bg-[#1D1D1F] dark:bg-[#F5F5F7]`}
-              />
-
-              {/* Trailing viscous tail droplet */}
-              <motion.div
-                initial={false}
-                animate={{
-                  x: targetRect.left + targetRect.width * 0.06,
-                  width: Math.max(10, targetRect.width * 0.88),
-                }}
-                transition={{
-                  x: { type: "spring", stiffness: 250, damping: 22, mass: 0.86 },
-                  width: { type: "spring", stiffness: 265, damping: 23, mass: 0.84 },
-                }}
-                style={{ willChange: "transform, width" }}
-                className={`absolute top-[3.5px] bottom-[3.5px] left-0 ${innerRadiusClass} bg-[#1D1D1F] dark:bg-[#F5F5F7]`}
-              />
-            </div>
-
-            {/* Crisp outer-frame-matched shape at rest (glides in sync, crossfades seamlessly on settle) */}
-            <motion.div
-              aria-hidden="true"
-              initial={false}
-              animate={{
-                x: targetRect.left,
-                width: targetRect.width,
-                opacity: !showIndicator ? 0 : isFluidActive ? 0 : 1,
-              }}
-              transition={{
-                x: { type: "spring", stiffness: 440, damping: 28, mass: 0.52 },
-                width: { type: "spring", stiffness: 420, damping: 28, mass: 0.56 },
-                opacity: { duration: isFluidActive ? 0.04 : 0.14, ease: "easeOut" },
-              }}
-              style={{ willChange: "transform, width, opacity" }}
-              className={`pointer-events-none absolute top-0 bottom-0 left-0 z-[1] ${innerRadiusClass} bg-[#1D1D1F] dark:bg-[#F5F5F7]`}
-            />
-          </>
+          <div
+            aria-hidden="true"
+            style={{
+              width: `${targetRect.width}px`,
+              transform: `translate3d(${targetRect.left}px, 0, 0)`,
+              opacity: showIndicator ? 1 : 0,
+              willChange: "transform, width",
+              transition:
+                "transform 280ms cubic-bezier(0.22, 1, 0.36, 1), width 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease-out",
+            }}
+            className={`pointer-events-none absolute top-0 bottom-0 left-0 z-[1] ${innerRadiusClass} bg-[#1D1D1F] shadow-[0_1px_3px_rgba(0,0,0,0.16)] dark:bg-[#F5F5F7] dark:shadow-[0_1px_4px_rgba(0,0,0,0.3)]`}
+          />
         )}
 
         {options.map((opt, idx) => {
@@ -300,14 +209,14 @@ export function FluidSegmentedControl<T extends string>({
               title={opt.title}
               onClick={() => {
                 if (!isOptDisabled && opt.value !== visualValue) {
-                  const prev = prevVisualRef.current;
                   prevVisualRef.current = opt.value;
                   setVisualValue(opt.value);
-                  triggerFluidMotion(prev, opt.value);
                   onChange(opt.value);
                 }
               }}
-              className={`relative z-10 flex h-full items-center justify-center ${
+              className={`relative z-10 flex h-full ${
+                useMobileGrid ? "w-full min-w-0 sm:w-auto" : ""
+              } items-center justify-center ${
                 hasLabel ? "gap-1.5" : ""
               } ${innerRadiusClass} ${buttonTextSizeClass} leading-none whitespace-nowrap transition-colors duration-200 ${
                 isOptDisabled ? "cursor-not-allowed" : "cursor-pointer"
