@@ -20,7 +20,10 @@ registerSW({
 
 function dismissSplash() {
   const splash = document.getElementById("vc-splash");
-  if (!splash) return;
+  if (!splash) {
+    document.documentElement.classList.remove("vc-loading");
+    return;
+  }
   const reducedMotion =
     window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
   const elapsed = typeof performance !== "undefined" ? performance.now() : 0;
@@ -30,6 +33,7 @@ function dismissSplash() {
   window.setTimeout(() => {
     window.requestAnimationFrame(() => {
       window.requestAnimationFrame(() => {
+        document.documentElement.classList.remove("vc-loading");
         splash.classList.add("is-hidden");
         window.setTimeout(() => {
           splash.remove();
