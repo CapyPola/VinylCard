@@ -32,35 +32,34 @@
       html,
       body {
         margin: 0;
-        background-color: #f5f5f7;
+        background-color: #eef0f4;
       }
 
       @media (prefers-color-scheme: dark) {
         html,
         body {
-          background-color: #1c1c1e;
+          background-color: #16181c;
         }
       }
 
       #vc-splash {
-        --vc-bg: linear-gradient(145deg, #f4f1ea 0%, #eae5da 52%, #ded8ca 100%);
+        --vc-bg: linear-gradient(145deg, #f5f7fa 0%, #eaedf2 54%, #dde2ea 100%);
         --vc-fg: #1d1d1f;
-        --vc-sub: #6d6457;
-        --vc-card-bg: rgba(255, 255, 255, 0.44);
-        --vc-card-border: rgba(255, 255, 255, 0.72);
-        --vc-card-outer: rgba(26, 23, 18, 0.06);
-        --vc-card-shadow:
-          0 26px 64px rgba(26, 23, 18, 0.1),
-          0 4px 16px rgba(26, 23, 18, 0.04);
-        --vc-track-bg: rgba(26, 23, 18, 0.08);
-        --vc-track-bar: rgba(68, 62, 54, 0.62);
-        --vc-glow-warm: rgba(255, 248, 232, 0.9);
-        --vc-glow-paper: rgba(212, 198, 174, 0.52);
-        --vc-glow-silver: rgba(196, 206, 224, 0.48);
+        --vc-sub: #6e7582;
+        --vc-track-bg: rgba(30, 36, 48, 0.08);
+        --vc-track-bar: rgba(45, 53, 68, 0.56);
+        --vc-glow-a: rgba(255, 255, 255, 0.85);
+        --vc-glow-b: rgba(164, 198, 255, 0.28);
+        --vc-glow-c: rgba(220, 186, 255, 0.22);
 
         position: fixed;
-        inset: 0;
-        z-index: 99999;
+        top: -120px;
+        right: -60px;
+        bottom: -120px;
+        left: -60px;
+        padding: 120px 60px;
+        box-sizing: border-box;
+        z-index: 2147483647;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -72,24 +71,20 @@
         transition: opacity 480ms cubic-bezier(0.22, 1, 0.36, 1), visibility 480ms ease;
         user-select: none;
         -webkit-user-select: none;
+        overscroll-behavior: none;
+        touch-action: none;
       }
 
       @media (prefers-color-scheme: dark) {
         #vc-splash {
-          --vc-bg: linear-gradient(145deg, #1e1e20 0%, #171719 54%, #111113 100%);
+          --vc-bg: linear-gradient(145deg, #1d1f24 0%, #16181c 56%, #111317 100%);
           --vc-fg: #f5f5f7;
-          --vc-sub: #a39b8e;
-          --vc-card-bg: rgba(38, 38, 42, 0.48);
-          --vc-card-border: rgba(255, 255, 255, 0.14);
-          --vc-card-outer: rgba(255, 255, 255, 0.05);
-          --vc-card-shadow:
-            0 28px 72px rgba(0, 0, 0, 0.56),
-            0 4px 18px rgba(0, 0, 0, 0.3);
+          --vc-sub: #98a0ad;
           --vc-track-bg: rgba(255, 255, 255, 0.11);
-          --vc-track-bar: rgba(232, 223, 206, 0.72);
-          --vc-glow-warm: rgba(214, 198, 170, 0.14);
-          --vc-glow-paper: rgba(140, 128, 108, 0.22);
-          --vc-glow-silver: rgba(132, 148, 176, 0.2);
+          --vc-track-bar: rgba(225, 232, 242, 0.72);
+          --vc-glow-a: rgba(210, 224, 248, 0.11);
+          --vc-glow-b: rgba(110, 152, 245, 0.18);
+          --vc-glow-c: rgba(178, 126, 238, 0.14);
         }
       }
 
@@ -99,17 +94,17 @@
         pointer-events: none;
       }
 
-      #vc-splash.is-hidden .vc-splash-card {
+      #vc-splash.is-hidden .vc-splash-content {
         transform: scale(0.965) translateY(-6px);
         opacity: 0;
       }
 
       .vc-splash-bg {
         position: absolute;
-        inset: -20%;
+        inset: -16%;
         pointer-events: none;
-        filter: blur(72px);
-        -webkit-filter: blur(72px);
+        filter: blur(76px);
+        -webkit-filter: blur(76px);
       }
 
       .vc-orb {
@@ -119,57 +114,47 @@
       }
 
       .vc-orb-1 {
-        top: 12%;
+        top: 16%;
         left: 14%;
         width: min(74vw, 520px);
         height: min(74vw, 520px);
-        background: radial-gradient(circle, var(--vc-glow-warm) 0%, transparent 70%);
+        background: radial-gradient(circle, var(--vc-glow-a) 0%, transparent 70%);
         animation: vc-float-1 8s ease-in-out infinite alternate;
       }
 
       .vc-orb-2 {
         right: 12%;
-        bottom: 14%;
-        width: min(78vw, 540px);
-        height: min(78vw, 540px);
-        background: radial-gradient(circle, var(--vc-glow-paper) 0%, transparent 70%);
+        bottom: 18%;
+        width: min(72vw, 500px);
+        height: min(72vw, 500px);
+        background: radial-gradient(circle, var(--vc-glow-b) 0%, transparent 70%);
         animation: vc-float-2 9.5s ease-in-out infinite alternate;
       }
 
       .vc-orb-3 {
-        top: 34%;
-        right: 26%;
-        width: min(60vw, 420px);
-        height: min(60vw, 420px);
-        background: radial-gradient(circle, var(--vc-glow-silver) 0%, transparent 70%);
+        top: 38%;
+        right: 22%;
+        width: min(56vw, 390px);
+        height: min(56vw, 390px);
+        background: radial-gradient(circle, var(--vc-glow-c) 0%, transparent 70%);
         animation: vc-float-3 7.5s ease-in-out infinite alternate;
       }
 
-      .vc-splash-card {
+      .vc-splash-content {
         position: relative;
         z-index: 1;
         display: flex;
         flex-direction: column;
         align-items: center;
-        padding: 32px 38px 28px;
-        border-radius: 32px;
-        background: var(--vc-card-bg);
-        backdrop-filter: blur(42px) saturate(165%);
-        -webkit-backdrop-filter: blur(42px) saturate(165%);
-        border: 1px solid var(--vc-card-border);
-        box-shadow:
-          0 0 0 0.5px var(--vc-card-outer),
-          inset 0 1px 0 rgba(255, 255, 255, 0.32),
-          var(--vc-card-shadow);
-        animation: vc-card-in 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        animation: vc-content-in 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
         transition: transform 440ms cubic-bezier(0.22, 1, 0.36, 1), opacity 380ms ease;
       }
 
       .vc-disc-stage {
         position: relative;
-        width: 152px;
-        height: 152px;
-        margin-bottom: 18px;
+        width: 164px;
+        height: 164px;
+        margin-bottom: 20px;
       }
 
       .vc-disc-layer {
@@ -180,20 +165,20 @@
         display: block;
       }
 
-      .vc-disc-spin {
-        animation: vc-spin 7.2s linear infinite;
+      .vc-cd-prism {
+        animation: vc-spin 6.8s linear infinite;
         will-change: transform;
       }
 
-      .vc-disc-sheen {
+      .vc-cd-sheen {
         pointer-events: none;
-        animation: vc-sheen-breathe 5.8s ease-in-out infinite alternate;
+        animation: vc-sheen-breathe 5.4s ease-in-out infinite alternate;
         will-change: transform;
       }
 
       .vc-title {
         margin: 0;
-        font-size: 20px;
+        font-size: 21px;
         line-height: 1.15;
         font-weight: 700;
         letter-spacing: -0.025em;
@@ -201,8 +186,8 @@
       }
 
       .vc-subtitle {
-        margin: 5px 0 0;
-        font-size: 11.5px;
+        margin: 6px 0 0;
+        font-size: 12px;
         line-height: 1.4;
         font-weight: 500;
         letter-spacing: 0.08em;
@@ -211,9 +196,9 @@
 
       .vc-progress {
         position: relative;
-        width: 76px;
+        width: 78px;
         height: 2px;
-        margin-top: 18px;
+        margin-top: 20px;
         border-radius: 99px;
         background: var(--vc-track-bg);
         overflow: hidden;
@@ -231,10 +216,10 @@
         animation: vc-bar 1.35s cubic-bezier(0.45, 0, 0.55, 1) infinite;
       }
 
-      @keyframes vc-card-in {
+      @keyframes vc-content-in {
         from {
           opacity: 0;
-          transform: scale(0.95) translateY(8px);
+          transform: scale(0.94) translateY(8px);
         }
         to {
           opacity: 1;
@@ -248,8 +233,8 @@
       }
 
       @keyframes vc-sheen-breathe {
-        from { transform: rotate(-4deg); }
-        to { transform: rotate(4deg); }
+        from { transform: rotate(-6deg); }
+        to { transform: rotate(6deg); }
       }
 
       @keyframes vc-bar {
@@ -274,9 +259,9 @@
 
       @media (prefers-reduced-motion: reduce) {
         .vc-orb,
-        .vc-splash-card,
-        .vc-disc-spin,
-        .vc-disc-sheen,
+        .vc-splash-content,
+        .vc-cd-prism,
+        .vc-cd-sheen,
         .vc-progress::after {
           animation: none !important;
         }
@@ -296,143 +281,168 @@
         <span class="vc-orb vc-orb-2"></span>
         <span class="vc-orb vc-orb-3"></span>
       </div>
-      <div class="vc-splash-card">
+      <div class="vc-splash-content">
         <div class="vc-disc-stage">
-          <!-- Static base disc, ground shadow & microgroove track bands (mirrors default-cover.svg) -->
+          <!-- Very soft, airy drop shadow & mirror silver CD base (mirrors default-cover-cd.svg) -->
           <svg class="vc-disc-layer" viewBox="0 0 600 600" xmlns="http://www.w3.org/2000/svg">
             <defs>
-              <radialGradient id="vcLpShadow" cx="50%" cy="51.5%" r="50%">
-                <stop offset="76%" stop-color="#1A1712" stop-opacity="0.34"/>
-                <stop offset="87%" stop-color="#1A1712" stop-opacity="0.16"/>
-                <stop offset="96%" stop-color="#1A1712" stop-opacity="0.04"/>
-                <stop offset="100%" stop-color="#1A1712" stop-opacity="0"/>
+              <radialGradient id="vcCdShadow" cx="50%" cy="51.5%" r="50%">
+                <stop offset="68%" stop-color="#1E2430" stop-opacity="0.11"/>
+                <stop offset="82%" stop-color="#1E2430" stop-opacity="0.055"/>
+                <stop offset="93%" stop-color="#1E2430" stop-opacity="0.015"/>
+                <stop offset="100%" stop-color="#1E2430" stop-opacity="0"/>
               </radialGradient>
-              <radialGradient id="vcLpBase" cx="46%" cy="44%" r="56%">
-                <stop offset="0%" stop-color="#222226"/>
-                <stop offset="32%" stop-color="#141417"/>
-                <stop offset="68%" stop-color="#0E0E10"/>
-                <stop offset="92%" stop-color="#18181B"/>
-                <stop offset="100%" stop-color="#09090B"/>
-              </radialGradient>
-              <radialGradient id="vcLpDeadWax" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stop-color="#0A0A0C"/>
-                <stop offset="82%" stop-color="#1D1D21"/>
-                <stop offset="93%" stop-color="#111114"/>
-                <stop offset="100%" stop-color="#0B0B0D"/>
-              </radialGradient>
-            </defs>
-            <circle cx="300" cy="316" r="264" fill="url(#vcLpShadow)"/>
-            <circle cx="300" cy="300" r="248" fill="url(#vcLpBase)"/>
-            <circle cx="300" cy="300" r="113" fill="url(#vcLpDeadWax)"/>
-            <g fill="none" stroke="#FFFFFF" stroke-linecap="round">
-              <circle cx="300" cy="300" r="242" stroke-opacity="0.14" stroke-width="1"/>
-              <circle cx="300" cy="300" r="239" stroke-opacity="0.06" stroke-width="0.75"/>
-              <circle cx="300" cy="300" r="233" stroke-opacity="0.09" stroke-width="0.8"/>
-              <circle cx="300" cy="300" r="228" stroke-opacity="0.055" stroke-width="0.65"/>
-              <circle cx="300" cy="300" r="222" stroke-opacity="0.085" stroke-width="0.8"/>
-              <circle cx="300" cy="300" r="216" stroke-opacity="0.05" stroke-width="0.65"/>
-              <circle cx="300" cy="300" r="211" stroke-opacity="0.095" stroke-width="0.8"/>
-              <circle cx="300" cy="300" r="205" stroke-opacity="0.06" stroke-width="0.65"/>
-              <circle cx="300" cy="300" r="199" stroke-opacity="0.085" stroke-width="0.8"/>
-              <circle cx="300" cy="300" r="194" stroke-opacity="0.17" stroke-width="1.45"/>
-              <circle cx="300" cy="300" r="188" stroke-opacity="0.085" stroke-width="0.8"/>
-              <circle cx="300" cy="300" r="183" stroke-opacity="0.05" stroke-width="0.65"/>
-              <circle cx="300" cy="300" r="177" stroke-opacity="0.095" stroke-width="0.8"/>
-              <circle cx="300" cy="300" r="171" stroke-opacity="0.055" stroke-width="0.65"/>
-              <circle cx="300" cy="300" r="166" stroke-opacity="0.08" stroke-width="0.8"/>
-              <circle cx="300" cy="300" r="160" stroke-opacity="0.05" stroke-width="0.65"/>
-              <circle cx="300" cy="300" r="155" stroke-opacity="0.18" stroke-width="1.5"/>
-              <circle cx="300" cy="300" r="149" stroke-opacity="0.085" stroke-width="0.8"/>
-              <circle cx="300" cy="300" r="143" stroke-opacity="0.055" stroke-width="0.65"/>
-              <circle cx="300" cy="300" r="138" stroke-opacity="0.09" stroke-width="0.8"/>
-              <circle cx="300" cy="300" r="132" stroke-opacity="0.055" stroke-width="0.65"/>
-              <circle cx="300" cy="300" r="127" stroke-opacity="0.08" stroke-width="0.8"/>
-              <circle cx="300" cy="300" r="121" stroke-opacity="0.05" stroke-width="0.65"/>
-              <circle cx="300" cy="300" r="116" stroke-opacity="0.19" stroke-width="1.35"/>
-              <circle cx="300" cy="300" r="105" stroke-opacity="0.09" stroke-width="0.8"/>
-              <circle cx="300" cy="300" r="98" stroke-opacity="0.05" stroke-width="0.65"/>
-            </g>
-            <g fill="none" stroke="#000000" stroke-opacity="0.34" stroke-width="1.2">
-              <circle cx="300" cy="300" r="192"/>
-              <circle cx="300" cy="300" r="153"/>
-              <circle cx="300" cy="300" r="114"/>
-            </g>
-          </svg>
-
-          <!-- Stationary anisotropic bow-tie light reflection & rim bevel -->
-          <svg class="vc-disc-layer vc-disc-sheen" viewBox="0 0 600 600" xmlns="http://www.w3.org/2000/svg">
-            <defs>
-              <linearGradient id="vcBowA" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
-                <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.09"/>
-                <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.02"/>
+              <linearGradient id="vcCdSilver" x1="0.1" y1="0" x2="0.9" y2="1">
+                <stop offset="0%" stop-color="#F7F9FC"/>
+                <stop offset="22%" stop-color="#D8DEE6"/>
+                <stop offset="46%" stop-color="#EFF2F7"/>
+                <stop offset="68%" stop-color="#C7CED9"/>
+                <stop offset="86%" stop-color="#E8ECF3"/>
+                <stop offset="100%" stop-color="#D1D7E2"/>
               </linearGradient>
-              <linearGradient id="vcBowB" x1="1" y1="1" x2="0" y2="0">
-                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
-                <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.08"/>
-                <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.01"/>
-              </linearGradient>
-              <linearGradient id="vcWarmBounce" x1="1" y1="0" x2="0" y2="1">
-                <stop offset="0%" stop-color="#FFE9C7" stop-opacity="0.12"/>
-                <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0"/>
-                <stop offset="100%" stop-color="#C8DCFF" stop-opacity="0.1"/>
-              </linearGradient>
-              <radialGradient id="vcRimSpec" cx="50%" cy="50%" r="50%">
-                <stop offset="96%" stop-color="#FFFFFF" stop-opacity="0"/>
-                <stop offset="98.6%" stop-color="#FFFFFF" stop-opacity="0.28"/>
-                <stop offset="99.6%" stop-color="#000000" stop-opacity="0.45"/>
-                <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
-              </radialGradient>
-              <filter id="vcSoftBlur" x="-12%" y="-12%" width="124%" height="124%">
-                <feGaussianBlur stdDeviation="12"/>
-              </filter>
-              <filter id="vcFineBlur" x="-10%" y="-10%" width="120%" height="120%">
-                <feGaussianBlur stdDeviation="5"/>
-              </filter>
-              <clipPath id="vcGrooveClip">
-                <path d="M300,58 A242,242 0 1,0 300,542 A242,242 0 1,0 300,58 Z M300,194 A106,106 0 1,1 300,406 A106,106 0 1,1 300,194 Z" clip-rule="evenodd"/>
+              <clipPath id="vcCdOuterClip">
+                <path d="M300,66 A234,234 0 1,0 300,534 A234,234 0 1,0 300,66 Z M300,266 A34,34 0 1,1 300,334 A34,34 0 1,1 300,266 Z" clip-rule="evenodd"/>
               </clipPath>
             </defs>
-            <g clip-path="url(#vcGrooveClip)" filter="url(#vcSoftBlur)">
-              <path d="M300,300 L128,58 A294,294 0 0,1 264,14 Z" fill="url(#vcBowA)"/>
-              <path d="M300,300 L472,542 A294,294 0 0,1 336,586 Z" fill="url(#vcBowB)"/>
-              <path d="M300,300 L512,142 A294,294 0 0,1 566,242 Z" fill="#FFFFFF" fill-opacity="0.075"/>
-              <path d="M300,300 L88,458 A294,294 0 0,1 34,358 Z" fill="#FFFFFF" fill-opacity="0.06"/>
+            <circle cx="300" cy="312" r="258" fill="url(#vcCdShadow)"/>
+            <g clip-path="url(#vcCdOuterClip)">
+              <circle cx="300" cy="300" r="234" fill="url(#vcCdSilver)"/>
             </g>
-            <g clip-path="url(#vcGrooveClip)" filter="url(#vcFineBlur)">
-              <path d="M300,300 L172,54 L212,42 Z" fill="#FFFFFF" fill-opacity="0.18"/>
-              <path d="M300,300 L428,546 L388,558 Z" fill="#FFFFFF" fill-opacity="0.15"/>
-            </g>
-            <circle cx="300" cy="300" r="248" fill="url(#vcWarmBounce)"/>
-            <circle cx="300" cy="300" r="248" fill="url(#vcRimSpec)"/>
           </svg>
 
-          <!-- Rotating archival cream paper center label & minimal emblem bars -->
-          <svg class="vc-disc-layer vc-disc-spin" viewBox="0 0 600 600" xmlns="http://www.w3.org/2000/svg">
+          <!-- Rotating holographic rainbow diffraction prisms inside optical data zone -->
+          <svg class="vc-disc-layer vc-cd-prism" viewBox="0 0 600 600" xmlns="http://www.w3.org/2000/svg">
             <defs>
-              <radialGradient id="vcLabelPaper" cx="38%" cy="32%" r="72%">
-                <stop offset="0%" stop-color="#F7F2E7"/>
-                <stop offset="55%" stop-color="#E8DFCE"/>
-                <stop offset="100%" stop-color="#CFC3AE"/>
-              </radialGradient>
-              <radialGradient id="vcSpindle" cx="45%" cy="42%" r="60%">
-                <stop offset="0%" stop-color="#D7D0C2"/>
-                <stop offset="72%" stop-color="#EAE4D9"/>
-                <stop offset="100%" stop-color="#B9B0A0"/>
-              </radialGradient>
+              <linearGradient id="vcCdRainA" x1="0" y1="0" x2="1" y2="0.9">
+                <stop offset="0%" stop-color="#6B7BFF" stop-opacity="0.54"/>
+                <stop offset="22%" stop-color="#48D8FF" stop-opacity="0.58"/>
+                <stop offset="44%" stop-color="#6BF5B5" stop-opacity="0.52"/>
+                <stop offset="66%" stop-color="#FFE87C" stop-opacity="0.56"/>
+                <stop offset="84%" stop-color="#FF83B8" stop-opacity="0.52"/>
+                <stop offset="100%" stop-color="#9C7CFF" stop-opacity="0.46"/>
+              </linearGradient>
+              <linearGradient id="vcCdRainB" x1="1" y1="1" x2="0" y2="0.1">
+                <stop offset="0%" stop-color="#7B6BFF" stop-opacity="0.5"/>
+                <stop offset="20%" stop-color="#FF78B4" stop-opacity="0.54"/>
+                <stop offset="42%" stop-color="#FFE578" stop-opacity="0.56"/>
+                <stop offset="64%" stop-color="#60F0B8" stop-opacity="0.52"/>
+                <stop offset="84%" stop-color="#4BD2FF" stop-opacity="0.58"/>
+                <stop offset="100%" stop-color="#7C8BFF" stop-opacity="0.46"/>
+              </linearGradient>
+              <linearGradient id="vcCdRainC" x1="0.8" y1="0" x2="0.2" y2="1">
+                <stop offset="0%" stop-color="#5CE8FF" stop-opacity="0.34"/>
+                <stop offset="35%" stop-color="#FFFFFF" stop-opacity="0.55"/>
+                <stop offset="68%" stop-color="#FFA5CF" stop-opacity="0.3"/>
+                <stop offset="100%" stop-color="#75FFB8" stop-opacity="0.26"/>
+              </linearGradient>
+              <filter id="vcCdPrismBlur" x="-16%" y="-16%" width="132%" height="132%">
+                <feGaussianBlur stdDeviation="12"/>
+              </filter>
+              <filter id="vcCdSoftSpec" x="-12%" y="-12%" width="124%" height="124%">
+                <feGaussianBlur stdDeviation="6"/>
+              </filter>
+              <clipPath id="vcCdDataClip">
+                <path d="M300,72 A228,228 0 1,0 300,528 A228,228 0 1,0 300,72 Z M300,204 A96,96 0 1,1 300,396 A96,96 0 1,1 300,204 Z" clip-rule="evenodd"/>
+              </clipPath>
             </defs>
-            <circle cx="300" cy="300" r="91" fill="none" stroke="#000000" stroke-opacity="0.55" stroke-width="3.2"/>
-            <circle cx="300" cy="300" r="89" fill="url(#vcLabelPaper)"/>
-            <circle cx="300" cy="300" r="87.2" fill="none" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="1"/>
-            <circle cx="300" cy="300" r="79" fill="none" stroke="#7E7566" stroke-opacity="0.4" stroke-width="1.2"/>
-            <circle cx="300" cy="300" r="73" fill="none" stroke="#7E7566" stroke-opacity="0.22" stroke-width="0.9"/>
-            <circle cx="300" cy="300" r="32" fill="none" stroke="#FFFFFF" stroke-opacity="0.48" stroke-width="1.3"/>
-            <circle cx="300" cy="300" r="31" fill="none" stroke="#8A8070" stroke-opacity="0.34" stroke-width="1.1"/>
-            <rect x="260" y="250" width="80" height="3.2" rx="1.6" fill="#6D6457" fill-opacity="0.52"/>
-            <rect x="275" y="346" width="50" height="2.4" rx="1.2" fill="#6D6457" fill-opacity="0.38"/>
-            <circle cx="300" cy="300" r="12.5" fill="url(#vcSpindle)"/>
-            <circle cx="300" cy="300" r="12.5" fill="none" stroke="#1E1E21" stroke-opacity="0.34" stroke-width="1.1"/>
-            <circle cx="300" cy="300" r="11" fill="none" stroke="#FFFFFF" stroke-opacity="0.36" stroke-width="0.7"/>
+            <g clip-path="url(#vcCdDataClip)">
+              <g filter="url(#vcCdPrismBlur)">
+                <path d="M300,300 L88,112 A290,290 0 0,1 258,24 Z" fill="url(#vcCdRainA)"/>
+                <path d="M300,300 L512,488 A290,290 0 0,1 342,576 Z" fill="url(#vcCdRainB)"/>
+                <path d="M300,300 L426,48 A290,290 0 0,1 560,184 Z" fill="url(#vcCdRainC)"/>
+                <path d="M300,300 L174,552 A290,290 0 0,1 40,416 Z" fill="url(#vcCdRainC)"/>
+              </g>
+              <g filter="url(#vcCdSoftSpec)">
+                <path d="M300,300 L110,222 L88,266 Z" fill="#5EE5FF" fill-opacity="0.34"/>
+                <path d="M300,300 L490,378 L512,334 Z" fill="#FF8AC2" fill-opacity="0.3"/>
+              </g>
+            </g>
+          </svg>
+
+          <!-- Static fine optical tracks, polycarbonate clamping hub & center spindle bevel -->
+          <svg class="vc-disc-layer vc-cd-sheen" viewBox="0 0 600 600" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="vcCdGlossA" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.72"/>
+                <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+                <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+              </linearGradient>
+              <linearGradient id="vcCdGlossB" x1="1" y1="1" x2="0" y2="0">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.62"/>
+                <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.16"/>
+                <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+              </linearGradient>
+              <filter id="vcCdGlossBlur" x="-12%" y="-12%" width="124%" height="124%">
+                <feGaussianBlur stdDeviation="6"/>
+              </filter>
+              <clipPath id="vcCdGlossClip">
+                <path d="M300,72 A228,228 0 1,0 300,528 A228,228 0 1,0 300,72 Z M300,204 A96,96 0 1,1 300,396 A96,96 0 1,1 300,204 Z" clip-rule="evenodd"/>
+              </clipPath>
+            </defs>
+            <g clip-path="url(#vcCdGlossClip)" filter="url(#vcCdGlossBlur)">
+              <path d="M300,300 L160,68 L212,48 L254,300 Z" fill="url(#vcCdGlossA)"/>
+              <path d="M300,300 L440,532 L388,552 L346,300 Z" fill="url(#vcCdGlossB)"/>
+              <path d="M300,300 L470,120 L506,164 Z" fill="#FFFFFF" fill-opacity="0.42"/>
+              <path d="M300,300 L130,480 L94,436 Z" fill="#FFFFFF" fill-opacity="0.34"/>
+            </g>
+          </svg>
+
+          <!-- Static clear polycarbonate hub, mirror band, micro-tracks & outer bevel -->
+          <svg class="vc-disc-layer" viewBox="0 0 600 600" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <radialGradient id="vcCdVig" cx="50%" cy="50%" r="50%">
+                <stop offset="35%" stop-color="#FFFFFF" stop-opacity="0.16"/>
+                <stop offset="86%" stop-color="#9BA4B5" stop-opacity="0.1"/>
+                <stop offset="97%" stop-color="#6F798A" stop-opacity="0.2"/>
+                <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.5"/>
+              </radialGradient>
+              <radialGradient id="vcCdMirror" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stop-color="#F7F9FC"/>
+                <stop offset="50%" stop-color="#D2D8E2"/>
+                <stop offset="100%" stop-color="#ECEFF4"/>
+              </radialGradient>
+              <radialGradient id="vcCdHub" cx="42%" cy="38%" r="68%">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.8"/>
+                <stop offset="60%" stop-color="#DFE4EC" stop-opacity="0.66"/>
+                <stop offset="100%" stop-color="#C8CFD9" stop-opacity="0.78"/>
+              </radialGradient>
+              <clipPath id="vcCdRingClip">
+                <path d="M300,66 A234,234 0 1,0 300,534 A234,234 0 1,0 300,66 Z M300,266 A34,34 0 1,1 300,334 A34,34 0 1,1 300,266 Z" clip-rule="evenodd"/>
+              </clipPath>
+            </defs>
+            <g clip-path="url(#vcCdRingClip)">
+              <g fill="none" stroke-opacity="0.16" stroke-width="0.65">
+                <circle cx="300" cy="300" r="222" stroke="#FFFFFF"/>
+                <circle cx="300" cy="300" r="213" stroke="#6E7B94" stroke-opacity="0.09"/>
+                <circle cx="300" cy="300" r="204" stroke="#FFFFFF"/>
+                <circle cx="300" cy="300" r="195" stroke="#6E7B94" stroke-opacity="0.08"/>
+                <circle cx="300" cy="300" r="186" stroke="#FFFFFF"/>
+                <circle cx="300" cy="300" r="177" stroke="#6E7B94" stroke-opacity="0.09"/>
+                <circle cx="300" cy="300" r="168" stroke="#FFFFFF"/>
+                <circle cx="300" cy="300" r="159" stroke="#6E7B94" stroke-opacity="0.08"/>
+                <circle cx="300" cy="300" r="150" stroke="#FFFFFF"/>
+                <circle cx="300" cy="300" r="141" stroke="#6E7B94" stroke-opacity="0.08"/>
+                <circle cx="300" cy="300" r="132" stroke="#FFFFFF"/>
+                <circle cx="300" cy="300" r="123" stroke="#6E7B94" stroke-opacity="0.09"/>
+                <circle cx="300" cy="300" r="114" stroke="#FFFFFF"/>
+                <circle cx="300" cy="300" r="105" stroke="#6E7B94" stroke-opacity="0.08"/>
+              </g>
+              <circle cx="300" cy="300" r="234" fill="url(#vcCdVig)"/>
+              <circle cx="300" cy="300" r="96" fill="url(#vcCdMirror)"/>
+              <circle cx="300" cy="300" r="96" fill="none" stroke="#8C95A6" stroke-opacity="0.45" stroke-width="1"/>
+              <circle cx="300" cy="300" r="92.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.65" stroke-width="0.9"/>
+              <circle cx="300" cy="300" r="82" fill="url(#vcCdHub)"/>
+              <circle cx="300" cy="300" r="82" fill="none" stroke="#8A93A4" stroke-opacity="0.4" stroke-width="1.1"/>
+              <circle cx="300" cy="300" r="76.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.58" stroke-width="0.9"/>
+              <circle cx="300" cy="300" r="59" fill="none" stroke="#8D96A7" stroke-opacity="0.34" stroke-width="2.2"/>
+              <circle cx="300" cy="300" r="59" fill="none" stroke="#FFFFFF" stroke-opacity="0.5" stroke-width="0.8"/>
+              <circle cx="300" cy="300" r="48" fill="none" stroke="#FFFFFF" stroke-opacity="0.64" stroke-width="1.4"/>
+              <circle cx="300" cy="300" r="46.5" fill="none" stroke="#808A9B" stroke-opacity="0.36" stroke-width="0.9"/>
+              <circle cx="300" cy="300" r="233" fill="none" stroke="#FFFFFF" stroke-opacity="0.74" stroke-width="2"/>
+              <circle cx="300" cy="300" r="228" fill="none" stroke="#7E8899" stroke-opacity="0.2" stroke-width="0.9"/>
+            </g>
+            <circle cx="300" cy="300" r="34" fill="none" stroke="#7D8696" stroke-opacity="0.4" stroke-width="1.3"/>
+            <circle cx="300" cy="300" r="35.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="1"/>
           </svg>
         </div>
         <p class="vc-title">VinylCard</p>
