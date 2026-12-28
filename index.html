@@ -47,7 +47,7 @@
 
       html.vc-loading,
       html.vc-loading body {
-        background: #eaedf2 !important;
+        background: #eef0f4 !important;
         overflow: hidden !important;
         overscroll-behavior: none !important;
       }
@@ -70,20 +70,17 @@
       }
 
       #vc-splash {
-        --vc-bg: linear-gradient(145deg, #f5f7fa 0%, #eaedf2 54%, #dde2ea 100%);
+        --vc-bg: #eef0f4;
         --vc-fg: #1d1d1f;
         --vc-sub: #6e7582;
         --vc-track-bg: rgba(30, 36, 48, 0.08);
         --vc-track-bar: rgba(45, 53, 68, 0.56);
-        --vc-glow-a: rgba(255, 255, 255, 0.85);
-        --vc-glow-b: rgba(164, 198, 255, 0.28);
-        --vc-glow-c: rgba(220, 186, 255, 0.22);
+        --vc-glow-a: rgba(255, 255, 255, 0.78);
+        --vc-glow-b: rgba(164, 198, 255, 0.24);
+        --vc-glow-c: rgba(214, 184, 255, 0.18);
 
         position: fixed;
-        top: 0;
-        left: 0;
-        right: 0;
-        bottom: 0;
+        inset: 0;
         width: 100vw;
         height: 100vh;
         height: 100lvh;
@@ -97,7 +94,7 @@
         align-items: center;
         justify-content: center;
         overflow: hidden;
-        background: var(--vc-bg);
+        background-color: var(--vc-bg);
         font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Plus Jakarta Sans", "PingFang SC", "Noto Sans SC", sans-serif;
         -webkit-font-smoothing: antialiased;
         opacity: 1;
@@ -108,28 +105,16 @@
         touch-action: none;
       }
 
-      #vc-splash::before {
-        content: "";
-        position: fixed;
-        top: -160px;
-        right: -80px;
-        bottom: -160px;
-        left: -80px;
-        background: var(--vc-bg);
-        z-index: -1;
-        pointer-events: none;
-      }
-
       @media (prefers-color-scheme: dark) {
         #vc-splash {
-          --vc-bg: linear-gradient(145deg, #1d1f24 0%, #16181c 56%, #111317 100%);
+          --vc-bg: #16181c;
           --vc-fg: #f5f5f7;
           --vc-sub: #98a0ad;
           --vc-track-bg: rgba(255, 255, 255, 0.11);
           --vc-track-bar: rgba(225, 232, 242, 0.72);
-          --vc-glow-a: rgba(210, 224, 248, 0.11);
-          --vc-glow-b: rgba(110, 152, 245, 0.18);
-          --vc-glow-c: rgba(178, 126, 238, 0.14);
+          --vc-glow-a: rgba(210, 224, 248, 0.1);
+          --vc-glow-b: rgba(110, 152, 245, 0.16);
+          --vc-glow-c: rgba(178, 126, 238, 0.12);
         }
       }
 
@@ -146,10 +131,11 @@
 
       .vc-splash-bg {
         position: absolute;
-        inset: -16%;
+        inset: 0;
         pointer-events: none;
-        filter: blur(76px);
-        -webkit-filter: blur(76px);
+        overflow: hidden;
+        filter: blur(56px);
+        -webkit-filter: blur(56px);
       }
 
       .vc-orb {
@@ -159,29 +145,32 @@
       }
 
       .vc-orb-1 {
-        top: 16%;
-        left: 14%;
-        width: min(74vw, 520px);
-        height: min(74vw, 520px);
-        background: radial-gradient(circle, var(--vc-glow-a) 0%, transparent 70%);
+        top: 50%;
+        left: 50%;
+        width: min(82vw, 460px);
+        height: min(82vw, 460px);
+        margin: min(-44vw, -250px) 0 0 min(-54vw, -280px);
+        background: radial-gradient(circle, var(--vc-glow-a) 0%, transparent 66%);
         animation: vc-float-1 8s ease-in-out infinite alternate;
       }
 
       .vc-orb-2 {
-        right: 12%;
-        bottom: 18%;
-        width: min(72vw, 500px);
-        height: min(72vw, 500px);
-        background: radial-gradient(circle, var(--vc-glow-b) 0%, transparent 70%);
+        top: 50%;
+        left: 50%;
+        width: min(76vw, 420px);
+        height: min(76vw, 420px);
+        margin: min(-26vw, -150px) 0 0 min(-18vw, -90px);
+        background: radial-gradient(circle, var(--vc-glow-b) 0%, transparent 66%);
         animation: vc-float-2 9.5s ease-in-out infinite alternate;
       }
 
       .vc-orb-3 {
-        top: 38%;
-        right: 22%;
-        width: min(56vw, 390px);
-        height: min(56vw, 390px);
-        background: radial-gradient(circle, var(--vc-glow-c) 0%, transparent 70%);
+        top: 50%;
+        left: 50%;
+        width: min(64vw, 360px);
+        height: min(64vw, 360px);
+        margin: min(-42vw, -230px) 0 0 min(-16vw, -80px);
+        background: radial-gradient(circle, var(--vc-glow-c) 0%, transparent 66%);
         animation: vc-float-3 7.5s ease-in-out infinite alternate;
       }
 
