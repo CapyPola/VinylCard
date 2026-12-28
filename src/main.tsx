@@ -18,4 +18,26 @@ registerSW({
   },
 });
 
+function dismissSplash() {
+  const splash = document.getElementById("vc-splash");
+  if (!splash) return;
+  const reducedMotion =
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  const elapsed = typeof performance !== "undefined" ? performance.now() : 0;
+  const minShowMs = reducedMotion ? 0 : 620;
+  const waitMs = Math.max(0, minShowMs - elapsed);
+
+  window.setTimeout(() => {
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        splash.classList.add("is-hidden");
+        window.setTimeout(() => {
+          splash.remove();
+        }, 520);
+      });
+    });
+  }, waitMs);
+}
+
 createRoot(document.getElementById("root")!).render(<App />);
+dismissSplash();

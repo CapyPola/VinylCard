@@ -28,8 +28,424 @@
       href="https://fonts.googleapis.com/css2?family=Klee+One:wght@400;600&family=Ma+Shan+Zheng&family=Noto+Sans+JP:wght@400;500;700&family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+JP:wght@400;500;700&family=Noto+Serif+SC:wght@400;500;600;700&family=Shippori+Mincho:wght@400;500;600;700&family=ZCOOL+XiaoWei&family=Zen+Kaku+Gothic+New:wght@400;500;700&family=Zhi+Mang+Xing&display=swap"
       rel="stylesheet"
     />
+    <style id="vc-splash-style">
+      html,
+      body {
+        margin: 0;
+        background-color: #f5f5f7;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        html,
+        body {
+          background-color: #1c1c1e;
+        }
+      }
+
+      #vc-splash {
+        --vc-bg: linear-gradient(145deg, #f4f1ea 0%, #eae5da 52%, #ded8ca 100%);
+        --vc-fg: #1d1d1f;
+        --vc-sub: #6d6457;
+        --vc-card-bg: rgba(255, 255, 255, 0.44);
+        --vc-card-border: rgba(255, 255, 255, 0.72);
+        --vc-card-outer: rgba(26, 23, 18, 0.06);
+        --vc-card-shadow:
+          0 26px 64px rgba(26, 23, 18, 0.1),
+          0 4px 16px rgba(26, 23, 18, 0.04);
+        --vc-track-bg: rgba(26, 23, 18, 0.08);
+        --vc-track-bar: rgba(68, 62, 54, 0.62);
+        --vc-glow-warm: rgba(255, 248, 232, 0.9);
+        --vc-glow-paper: rgba(212, 198, 174, 0.52);
+        --vc-glow-silver: rgba(196, 206, 224, 0.48);
+
+        position: fixed;
+        inset: 0;
+        z-index: 99999;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+        background: var(--vc-bg);
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Plus Jakarta Sans", "PingFang SC", "Noto Sans SC", sans-serif;
+        -webkit-font-smoothing: antialiased;
+        opacity: 1;
+        transition: opacity 480ms cubic-bezier(0.22, 1, 0.36, 1), visibility 480ms ease;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        #vc-splash {
+          --vc-bg: linear-gradient(145deg, #1e1e20 0%, #171719 54%, #111113 100%);
+          --vc-fg: #f5f5f7;
+          --vc-sub: #a39b8e;
+          --vc-card-bg: rgba(38, 38, 42, 0.48);
+          --vc-card-border: rgba(255, 255, 255, 0.14);
+          --vc-card-outer: rgba(255, 255, 255, 0.05);
+          --vc-card-shadow:
+            0 28px 72px rgba(0, 0, 0, 0.56),
+            0 4px 18px rgba(0, 0, 0, 0.3);
+          --vc-track-bg: rgba(255, 255, 255, 0.11);
+          --vc-track-bar: rgba(232, 223, 206, 0.72);
+          --vc-glow-warm: rgba(214, 198, 170, 0.14);
+          --vc-glow-paper: rgba(140, 128, 108, 0.22);
+          --vc-glow-silver: rgba(132, 148, 176, 0.2);
+        }
+      }
+
+      #vc-splash.is-hidden {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+
+      #vc-splash.is-hidden .vc-splash-card {
+        transform: scale(0.965) translateY(-6px);
+        opacity: 0;
+      }
+
+      .vc-splash-bg {
+        position: absolute;
+        inset: -20%;
+        pointer-events: none;
+        filter: blur(72px);
+        -webkit-filter: blur(72px);
+      }
+
+      .vc-orb {
+        position: absolute;
+        border-radius: 50%;
+        will-change: transform;
+      }
+
+      .vc-orb-1 {
+        top: 12%;
+        left: 14%;
+        width: min(74vw, 520px);
+        height: min(74vw, 520px);
+        background: radial-gradient(circle, var(--vc-glow-warm) 0%, transparent 70%);
+        animation: vc-float-1 8s ease-in-out infinite alternate;
+      }
+
+      .vc-orb-2 {
+        right: 12%;
+        bottom: 14%;
+        width: min(78vw, 540px);
+        height: min(78vw, 540px);
+        background: radial-gradient(circle, var(--vc-glow-paper) 0%, transparent 70%);
+        animation: vc-float-2 9.5s ease-in-out infinite alternate;
+      }
+
+      .vc-orb-3 {
+        top: 34%;
+        right: 26%;
+        width: min(60vw, 420px);
+        height: min(60vw, 420px);
+        background: radial-gradient(circle, var(--vc-glow-silver) 0%, transparent 70%);
+        animation: vc-float-3 7.5s ease-in-out infinite alternate;
+      }
+
+      .vc-splash-card {
+        position: relative;
+        z-index: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 32px 38px 28px;
+        border-radius: 32px;
+        background: var(--vc-card-bg);
+        backdrop-filter: blur(42px) saturate(165%);
+        -webkit-backdrop-filter: blur(42px) saturate(165%);
+        border: 1px solid var(--vc-card-border);
+        box-shadow:
+          0 0 0 0.5px var(--vc-card-outer),
+          inset 0 1px 0 rgba(255, 255, 255, 0.32),
+          var(--vc-card-shadow);
+        animation: vc-card-in 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+        transition: transform 440ms cubic-bezier(0.22, 1, 0.36, 1), opacity 380ms ease;
+      }
+
+      .vc-disc-stage {
+        position: relative;
+        width: 152px;
+        height: 152px;
+        margin-bottom: 18px;
+      }
+
+      .vc-disc-layer {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+
+      .vc-disc-spin {
+        animation: vc-spin 7.2s linear infinite;
+        will-change: transform;
+      }
+
+      .vc-disc-sheen {
+        pointer-events: none;
+        animation: vc-sheen-breathe 5.8s ease-in-out infinite alternate;
+        will-change: transform;
+      }
+
+      .vc-title {
+        margin: 0;
+        font-size: 20px;
+        line-height: 1.15;
+        font-weight: 700;
+        letter-spacing: -0.025em;
+        color: var(--vc-fg);
+      }
+
+      .vc-subtitle {
+        margin: 5px 0 0;
+        font-size: 11.5px;
+        line-height: 1.4;
+        font-weight: 500;
+        letter-spacing: 0.08em;
+        color: var(--vc-sub);
+      }
+
+      .vc-progress {
+        position: relative;
+        width: 76px;
+        height: 2px;
+        margin-top: 18px;
+        border-radius: 99px;
+        background: var(--vc-track-bg);
+        overflow: hidden;
+      }
+
+      .vc-progress::after {
+        content: "";
+        position: absolute;
+        top: 0;
+        left: 0;
+        height: 100%;
+        width: 40%;
+        border-radius: 99px;
+        background: var(--vc-track-bar);
+        animation: vc-bar 1.35s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+      }
+
+      @keyframes vc-card-in {
+        from {
+          opacity: 0;
+          transform: scale(0.95) translateY(8px);
+        }
+        to {
+          opacity: 1;
+          transform: scale(1) translateY(0);
+        }
+      }
+
+      @keyframes vc-spin {
+        from { transform: rotate(0deg); }
+        to { transform: rotate(360deg); }
+      }
+
+      @keyframes vc-sheen-breathe {
+        from { transform: rotate(-4deg); }
+        to { transform: rotate(4deg); }
+      }
+
+      @keyframes vc-bar {
+        0% { transform: translateX(-115%); }
+        100% { transform: translateX(270%); }
+      }
+
+      @keyframes vc-float-1 {
+        from { transform: translate3d(-4%, -3%, 0) scale(1); }
+        to { transform: translate3d(5%, 4%, 0) scale(1.06); }
+      }
+
+      @keyframes vc-float-2 {
+        from { transform: translate3d(4%, 3%, 0) scale(1.04); }
+        to { transform: translate3d(-4%, -3%, 0) scale(0.97); }
+      }
+
+      @keyframes vc-float-3 {
+        from { transform: translate3d(-5%, 4%, 0) scale(0.98); }
+        to { transform: translate3d(5%, -5%, 0) scale(1.06); }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .vc-orb,
+        .vc-splash-card,
+        .vc-disc-spin,
+        .vc-disc-sheen,
+        .vc-progress::after {
+          animation: none !important;
+        }
+      }
+
+      @media print {
+        #vc-splash {
+          display: none !important;
+        }
+      }
+    </style>
   </head>
   <body>
+    <div id="vc-splash" aria-hidden="true">
+      <div class="vc-splash-bg">
+        <span class="vc-orb vc-orb-1"></span>
+        <span class="vc-orb vc-orb-2"></span>
+        <span class="vc-orb vc-orb-3"></span>
+      </div>
+      <div class="vc-splash-card">
+        <div class="vc-disc-stage">
+          <!-- Static base disc, ground shadow & microgroove track bands (mirrors default-cover.svg) -->
+          <svg class="vc-disc-layer" viewBox="0 0 600 600" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <radialGradient id="vcLpShadow" cx="50%" cy="51.5%" r="50%">
+                <stop offset="76%" stop-color="#1A1712" stop-opacity="0.34"/>
+                <stop offset="87%" stop-color="#1A1712" stop-opacity="0.16"/>
+                <stop offset="96%" stop-color="#1A1712" stop-opacity="0.04"/>
+                <stop offset="100%" stop-color="#1A1712" stop-opacity="0"/>
+              </radialGradient>
+              <radialGradient id="vcLpBase" cx="46%" cy="44%" r="56%">
+                <stop offset="0%" stop-color="#222226"/>
+                <stop offset="32%" stop-color="#141417"/>
+                <stop offset="68%" stop-color="#0E0E10"/>
+                <stop offset="92%" stop-color="#18181B"/>
+                <stop offset="100%" stop-color="#09090B"/>
+              </radialGradient>
+              <radialGradient id="vcLpDeadWax" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stop-color="#0A0A0C"/>
+                <stop offset="82%" stop-color="#1D1D21"/>
+                <stop offset="93%" stop-color="#111114"/>
+                <stop offset="100%" stop-color="#0B0B0D"/>
+              </radialGradient>
+            </defs>
+            <circle cx="300" cy="316" r="264" fill="url(#vcLpShadow)"/>
+            <circle cx="300" cy="300" r="248" fill="url(#vcLpBase)"/>
+            <circle cx="300" cy="300" r="113" fill="url(#vcLpDeadWax)"/>
+            <g fill="none" stroke="#FFFFFF" stroke-linecap="round">
+              <circle cx="300" cy="300" r="242" stroke-opacity="0.14" stroke-width="1"/>
+              <circle cx="300" cy="300" r="239" stroke-opacity="0.06" stroke-width="0.75"/>
+              <circle cx="300" cy="300" r="233" stroke-opacity="0.09" stroke-width="0.8"/>
+              <circle cx="300" cy="300" r="228" stroke-opacity="0.055" stroke-width="0.65"/>
+              <circle cx="300" cy="300" r="222" stroke-opacity="0.085" stroke-width="0.8"/>
+              <circle cx="300" cy="300" r="216" stroke-opacity="0.05" stroke-width="0.65"/>
+              <circle cx="300" cy="300" r="211" stroke-opacity="0.095" stroke-width="0.8"/>
+              <circle cx="300" cy="300" r="205" stroke-opacity="0.06" stroke-width="0.65"/>
+              <circle cx="300" cy="300" r="199" stroke-opacity="0.085" stroke-width="0.8"/>
+              <circle cx="300" cy="300" r="194" stroke-opacity="0.17" stroke-width="1.45"/>
+              <circle cx="300" cy="300" r="188" stroke-opacity="0.085" stroke-width="0.8"/>
+              <circle cx="300" cy="300" r="183" stroke-opacity="0.05" stroke-width="0.65"/>
+              <circle cx="300" cy="300" r="177" stroke-opacity="0.095" stroke-width="0.8"/>
+              <circle cx="300" cy="300" r="171" stroke-opacity="0.055" stroke-width="0.65"/>
+              <circle cx="300" cy="300" r="166" stroke-opacity="0.08" stroke-width="0.8"/>
+              <circle cx="300" cy="300" r="160" stroke-opacity="0.05" stroke-width="0.65"/>
+              <circle cx="300" cy="300" r="155" stroke-opacity="0.18" stroke-width="1.5"/>
+              <circle cx="300" cy="300" r="149" stroke-opacity="0.085" stroke-width="0.8"/>
+              <circle cx="300" cy="300" r="143" stroke-opacity="0.055" stroke-width="0.65"/>
+              <circle cx="300" cy="300" r="138" stroke-opacity="0.09" stroke-width="0.8"/>
+              <circle cx="300" cy="300" r="132" stroke-opacity="0.055" stroke-width="0.65"/>
+              <circle cx="300" cy="300" r="127" stroke-opacity="0.08" stroke-width="0.8"/>
+              <circle cx="300" cy="300" r="121" stroke-opacity="0.05" stroke-width="0.65"/>
+              <circle cx="300" cy="300" r="116" stroke-opacity="0.19" stroke-width="1.35"/>
+              <circle cx="300" cy="300" r="105" stroke-opacity="0.09" stroke-width="0.8"/>
+              <circle cx="300" cy="300" r="98" stroke-opacity="0.05" stroke-width="0.65"/>
+            </g>
+            <g fill="none" stroke="#000000" stroke-opacity="0.34" stroke-width="1.2">
+              <circle cx="300" cy="300" r="192"/>
+              <circle cx="300" cy="300" r="153"/>
+              <circle cx="300" cy="300" r="114"/>
+            </g>
+          </svg>
+
+          <!-- Stationary anisotropic bow-tie light reflection & rim bevel -->
+          <svg class="vc-disc-layer vc-disc-sheen" viewBox="0 0 600 600" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="vcBowA" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+                <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.09"/>
+                <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.02"/>
+              </linearGradient>
+              <linearGradient id="vcBowB" x1="1" y1="1" x2="0" y2="0">
+                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
+                <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.08"/>
+                <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.01"/>
+              </linearGradient>
+              <linearGradient id="vcWarmBounce" x1="1" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="#FFE9C7" stop-opacity="0.12"/>
+                <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0"/>
+                <stop offset="100%" stop-color="#C8DCFF" stop-opacity="0.1"/>
+              </linearGradient>
+              <radialGradient id="vcRimSpec" cx="50%" cy="50%" r="50%">
+                <stop offset="96%" stop-color="#FFFFFF" stop-opacity="0"/>
+                <stop offset="98.6%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+                <stop offset="99.6%" stop-color="#000000" stop-opacity="0.45"/>
+                <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+              </radialGradient>
+              <filter id="vcSoftBlur" x="-12%" y="-12%" width="124%" height="124%">
+                <feGaussianBlur stdDeviation="12"/>
+              </filter>
+              <filter id="vcFineBlur" x="-10%" y="-10%" width="120%" height="120%">
+                <feGaussianBlur stdDeviation="5"/>
+              </filter>
+              <clipPath id="vcGrooveClip">
+                <path d="M300,58 A242,242 0 1,0 300,542 A242,242 0 1,0 300,58 Z M300,194 A106,106 0 1,1 300,406 A106,106 0 1,1 300,194 Z" clip-rule="evenodd"/>
+              </clipPath>
+            </defs>
+            <g clip-path="url(#vcGrooveClip)" filter="url(#vcSoftBlur)">
+              <path d="M300,300 L128,58 A294,294 0 0,1 264,14 Z" fill="url(#vcBowA)"/>
+              <path d="M300,300 L472,542 A294,294 0 0,1 336,586 Z" fill="url(#vcBowB)"/>
+              <path d="M300,300 L512,142 A294,294 0 0,1 566,242 Z" fill="#FFFFFF" fill-opacity="0.075"/>
+              <path d="M300,300 L88,458 A294,294 0 0,1 34,358 Z" fill="#FFFFFF" fill-opacity="0.06"/>
+            </g>
+            <g clip-path="url(#vcGrooveClip)" filter="url(#vcFineBlur)">
+              <path d="M300,300 L172,54 L212,42 Z" fill="#FFFFFF" fill-opacity="0.18"/>
+              <path d="M300,300 L428,546 L388,558 Z" fill="#FFFFFF" fill-opacity="0.15"/>
+            </g>
+            <circle cx="300" cy="300" r="248" fill="url(#vcWarmBounce)"/>
+            <circle cx="300" cy="300" r="248" fill="url(#vcRimSpec)"/>
+          </svg>
+
+          <!-- Rotating archival cream paper center label & minimal emblem bars -->
+          <svg class="vc-disc-layer vc-disc-spin" viewBox="0 0 600 600" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <radialGradient id="vcLabelPaper" cx="38%" cy="32%" r="72%">
+                <stop offset="0%" stop-color="#F7F2E7"/>
+                <stop offset="55%" stop-color="#E8DFCE"/>
+                <stop offset="100%" stop-color="#CFC3AE"/>
+              </radialGradient>
+              <radialGradient id="vcSpindle" cx="45%" cy="42%" r="60%">
+                <stop offset="0%" stop-color="#D7D0C2"/>
+                <stop offset="72%" stop-color="#EAE4D9"/>
+                <stop offset="100%" stop-color="#B9B0A0"/>
+              </radialGradient>
+            </defs>
+            <circle cx="300" cy="300" r="91" fill="none" stroke="#000000" stroke-opacity="0.55" stroke-width="3.2"/>
+            <circle cx="300" cy="300" r="89" fill="url(#vcLabelPaper)"/>
+            <circle cx="300" cy="300" r="87.2" fill="none" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="1"/>
+            <circle cx="300" cy="300" r="79" fill="none" stroke="#7E7566" stroke-opacity="0.4" stroke-width="1.2"/>
+            <circle cx="300" cy="300" r="73" fill="none" stroke="#7E7566" stroke-opacity="0.22" stroke-width="0.9"/>
+            <circle cx="300" cy="300" r="32" fill="none" stroke="#FFFFFF" stroke-opacity="0.48" stroke-width="1.3"/>
+            <circle cx="300" cy="300" r="31" fill="none" stroke="#8A8070" stroke-opacity="0.34" stroke-width="1.1"/>
+            <rect x="260" y="250" width="80" height="3.2" rx="1.6" fill="#6D6457" fill-opacity="0.52"/>
+            <rect x="275" y="346" width="50" height="2.4" rx="1.2" fill="#6D6457" fill-opacity="0.38"/>
+            <circle cx="300" cy="300" r="12.5" fill="url(#vcSpindle)"/>
+            <circle cx="300" cy="300" r="12.5" fill="none" stroke="#1E1E21" stroke-opacity="0.34" stroke-width="1.1"/>
+            <circle cx="300" cy="300" r="11" fill="none" stroke="#FFFFFF" stroke-opacity="0.36" stroke-width="0.7"/>
+          </svg>
+        </div>
+        <p class="vc-title">VinylCard</p>
+        <p class="vc-subtitle">唱片档案卡片社区</p>
+        <div class="vc-progress"></div>
+      </div>
+    </div>
+    <script>
+      window.setTimeout(function () {
+        var el = document.getElementById("vc-splash");
+        if (el) el.classList.add("is-hidden");
+      }, 8000);
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
