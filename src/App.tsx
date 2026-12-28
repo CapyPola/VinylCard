@@ -443,9 +443,20 @@ export default function App() {
       const dark = mq ? mq.matches : false;
       setIsDarkMode(dark);
       document.documentElement.classList.toggle("dark", dark);
+      const ua = navigator.userAgent || "";
+      const isIOS =
+        /iPad|iPhone|iPod/.test(ua) ||
+        (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+      const isStandalone =
+        Boolean(window.matchMedia?.("(display-mode: standalone)").matches) ||
+        Boolean((navigator as Navigator & { standalone?: boolean }).standalone);
       const themeColorMeta = document.querySelector('meta[name="theme-color"]');
       if (themeColorMeta) {
-        themeColorMeta.setAttribute("content", dark ? "#1c1c1e" : "#f5f5f7");
+        if (isIOS && isStandalone) {
+          themeColorMeta.remove();
+        } else {
+          themeColorMeta.setAttribute("content", dark ? "#1c1c1e" : "#f5f5f7");
+        }
       }
       const statusBarMeta = document.querySelector(
         'meta[name="apple-mobile-web-app-status-bar-style"]'
